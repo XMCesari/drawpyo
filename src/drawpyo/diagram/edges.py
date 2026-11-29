@@ -205,12 +205,10 @@ class Edge(DiagramBase):
         return self.__repr__()
 
     def remove(self) -> None:
-        """This function removes references to the Edge from its source and target objects then deletes the Edge."""
-        if self.source is not None:
-            self.source.remove_out_edge(self)
-        if self.target is not None:
-            self.target.remove_in_edge(self)
-        del self
+        """Remove the edge and its dependent cells, preserving both endpoints."""
+        from .removal import remove_element
+
+        remove_element(self)
 
     @property
     def attributes(self) -> Dict[str, Any]:

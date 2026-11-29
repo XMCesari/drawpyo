@@ -244,8 +244,11 @@ class Object(DiagramBase):
     def __str__(self) -> str:
         return self.__repr__()
 
-    def __delete__(self) -> None:
-        self.page.remove_object(self)
+    def remove(self, *, cascade: bool = True) -> None:
+        """Remove this vertex, its descendants, and their incident edges."""
+        from .removal import remove_element
+
+        remove_element(self, cascade=cascade)
 
     @classmethod
     def create_from_template_object(

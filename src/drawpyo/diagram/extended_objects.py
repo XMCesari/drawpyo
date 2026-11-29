@@ -68,11 +68,9 @@ class List(Object):
         Args:
             item_text (string): The text of the list item to remove.
         """
-        for child in self.children:
+        for child in list(self.children):
             if child.value == item_text:
-                self.remove_object(child)
-                self.page.remove_object(child)
-                del child
+                child.remove()
         if self.autosizing:
             self.autosize()
 
@@ -83,7 +81,8 @@ class List(Object):
             child.geometry.y = y_pos
             y_pos = y_pos + child.height
         self.height = self.startSize + sum(child.height for child in self.children)
-        self.width = min(child.width for child in self.children)
+        if self.children:
+            self.width = min(child.width for child in self.children)
 
     @property
     def width(self) -> Union[int, float]:
@@ -257,7 +256,7 @@ class Table(Object):
         previous_page = getattr(self, "_page", None)
         if previous_page is not None and previous_page is not page:
             if self in previous_page.objects:
-                previous_page.remove_object(self)
+                previous_page.objects.remove(self)
         if page is not None:
             page.add_object(self)
         self._page = page
@@ -273,7 +272,7 @@ class Table(Object):
                 component_page = component.page
                 if component_page is not None and component_page is not page:
                     if component in component_page.objects:
-                        component_page.remove_object(component)
+                        component_page.objects.remove(component)
                 component.page = page
 
     @page.deleter

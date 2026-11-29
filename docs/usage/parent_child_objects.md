@@ -60,3 +60,14 @@ The autofit behavior can also be called manually using the `resize_to_children()
 Combining the autosizing behavior with relative positioning can cause unexpected behavior. Since the parent object will resize every time a child object is added or moved within it the successive objects added will now be relative to a new updated parent object position. This will make your code order-dependent.
 
 To avoid this, either disable `autosize_to_children` or use absolute positioning for child objects.
+
+## Removing an object
+
+Use `vertex.remove()` or `page.remove_object(vertex)` to remove a vertex, its
+descendants, and their incident edges. To require a vertex to be disconnected
+and childless, pass `cascade=False`. A dependent vertex then raises
+`ValueError` and the diagram keeps its previous contents.
+
+Use `edge.remove()` to remove an edge and its labels while keeping the endpoint
+objects. Calling either removal method again is safe. To detach a child and
+keep it on the page, use `parent.remove_object(child)`.
