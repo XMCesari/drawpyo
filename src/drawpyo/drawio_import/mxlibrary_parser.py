@@ -40,12 +40,18 @@ def _decode_library_xml(xml_encoded: str) -> str:
 def _is_structural(cell: Any) -> bool:
     """True for the graph-model root cell (id 0) and default layer (id 1, parent 0).
 
-    Accepts an ``ET.Element`` or a ``RawMxCell``.
+    A cell marked as vertex or edge is real content and never structural, even
+    with those ids. Accepts an ``ET.Element`` or a ``RawMxCell``.
     """
-    get = cell.get if isinstance(cell, ET.Element) else lambda k: getattr(cell, k)
-    return (get("id") == "0" and get("parent") is None) or (
-        get("id") == "1" and get("parent") == "0"
-    )
+    if isinstance(cell, ET.Element):
+        cell_id, parent = cell.get("id"), cell.get("parent")
+        is_shape = cell.get("vertex") == "1" or cell.get("edge") == "1"
+    else:
+        cell_id, parent = cell.id, cell.parent
+        is_shape = cell.is_vertex or cell.is_edge
+    if is_shape:
+        return False
+    return (cell_id == "0" and parent is None) or (cell_id == "1" and parent == "0")
 
 
 def parse_mxlibrary(content: str) -> Tuple[Dict[str, Dict[str, Any]], List[str]]:

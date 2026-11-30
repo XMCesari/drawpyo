@@ -480,12 +480,24 @@ class TestMultiCellItems:
         assert cells["4"].geometry.points == [(7.0, 9.0)]
 
     def test_standalone_cells_with_id_0_or_1_kept(self):
-        # Only the graph-model root (id 0) and default layer (id 1, parent 0) are structural.
-        xml = '<mxCell id="1" vertex="1" style="s1;" parent="9"/>'
+        # Only the graph-model root (id 0) and default layer (id 1, parent 0) are
+        # structural, and only when they are not marked vertex/edge.
+        for cell_id, parent in (("1", "9"), ("0", None), ("1", "0")):
+            attrs = f' parent="{parent}"' if parent is not None else ""
+            xml = f'<mxCell id="{cell_id}" vertex="1" style="s1;"{attrs}/>'
+            shapes, errors = parse_mxlibrary(self._library(xml))
+            assert errors == [], (cell_id, parent)
+            assert [c.id for c in shapes["Multi"]["cells"]] == [cell_id]
+            assert shapes["Multi"]["baseStyle"] == "s1;"
+
+    def test_structural_cells_still_dropped(self):
+        xml = (
+            '<mxCell id="0"/><mxCell id="1" parent="0"/>'
+            '<mxCell id="2" vertex="1" style="s2;" parent="1"/>'
+        )
         shapes, errors = parse_mxlibrary(self._library(xml))
         assert errors == []
-        assert [c.id for c in shapes["Multi"]["cells"]] == ["1"]
-        assert shapes["Multi"]["baseStyle"] == "s1;"
+        assert [c.id for c in shapes["Multi"]["cells"]] == ["2"]
 
     def test_cells_not_leaked_into_object_style(self):
         from drawpyo.diagram.objects import object_from_library
