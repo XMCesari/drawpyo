@@ -380,3 +380,83 @@ class TestLocalFileIntegration:
         assert obj.width == 120
         assert obj.height == 60
         assert "fillColor=#dae8fc" in obj.baseStyle
+
+
+class TestMultiCellItems:
+    """Compound library icons keep every cell; undecodable entries are reported."""
+
+    GRAPH_XML = (
+        '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>'
+        '<mxCell id="2" vertex="1" style="shape=mxgraph.group;" parent="1">'
+        '<mxGeometry width="80" height="80" as="geometry"/></mxCell>'
+        '<mxCell id="3" vertex="1" style="shape=stencil(aaa);" parent="2">'
+        '<mxGeometry x="5" y="5" width="30" height="30" as="geometry"/></mxCell>'
+        '<mxCell id="4" vertex="1" style="shape=stencil(bbb);" parent="2">'
+        '<mxGeometry x="40" y="5" width="30" height="30" as="geometry"/></mxCell>'
+        '<mxCell id="5" edge="1" style="endArrow=none;" parent="2" source="3" target="4">'
+        '<mxGeometry relative="1" as="geometry"/></mxCell>'
+        "</root></mxGraphModel>"
+    )
+
+    @staticmethod
+    def _library(xml: str) -> str:
+        import json
+
+        return (
+            "<mxlibrary>"
+            + json.dumps([{"title": "Multi", "w": 80, "h": 80, "xml": xml}])
+            + "</mxlibrary>"
+        )
+
+    def _check(self, xml: str):
+        shapes, errors = parse_mxlibrary(self._library(xml))
+        assert errors == []
+        cells = {c["id"]: c for c in shapes["Multi"]["cells"]}
+        assert sorted(cells) == ["2", "3", "4", "5"]
+        assert cells["3"]["parent"] == "2"
+        assert cells["3"]["style"] == "shape=stencil(aaa);"
+        assert cells["3"]["geometry"]["x"] == "5"
+        assert cells["5"]["source"] == "3" and cells["5"]["target"] == "4"
+
+    def test_plain_xml(self):
+        self._check(self.GRAPH_XML)
+
+    def test_escaped_xml(self):
+        import html
+
+        self._check(html.escape(self.GRAPH_XML))
+
+    def test_compressed_xml(self):
+        raw = zlib.compress(urllib.parse.quote(self.GRAPH_XML).encode())[2:-4]
+        self._check(base64.b64encode(raw).decode("ascii"))
+
+    def test_undecodable_entry_reported(self):
+        shapes, errors = parse_mxlibrary(self._library("AAAA!!not-xml"))
+        assert "Multi" not in shapes
+        assert len(errors) == 1 and "Multi" in errors[0]
+
+    def test_cells_without_vertex_or_edge_kept(self):
+        xml = (
+            '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>'
+            '<mxCell id="2" value="" style="shape=mxgraph.a;" parent="1">'
+            '<mxGeometry width="10" height="10" as="geometry"/></mxCell>'
+            '<mxCell id="3" style="shape=mxgraph.b;" parent="1"/>'
+            "</root></mxGraphModel>"
+        )
+        shapes, errors = parse_mxlibrary(self._library(xml))
+        assert errors == []
+        ids = [c["id"] for c in shapes["Multi"]["cells"]]
+        assert ids == ["2", "3"]
+
+    def test_base_style_skips_root_cells_without_vertex(self):
+        xml = (
+            '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>'
+            '<mxCell id="2" style="fillColor=none;strokeColor=none;" parent="1">'
+            '<mxGeometry x="10" width="84" height="73"/></mxCell>'
+            '<mxCell id="3" style="fillColor=#FFFFFF;shape=stencil(lVbb...);" parent="2">'
+            '<mxGeometry width="82" height="71"/></mxCell>'
+            "</root></mxGraphModel>"
+        )
+        shapes, errors = parse_mxlibrary(self._library(xml))
+        assert errors == []
+        assert shapes["Multi"]["baseStyle"] == "fillColor=none;strokeColor=none;"

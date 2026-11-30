@@ -34,6 +34,28 @@ def _decode_library_xml(xml_encoded: str) -> str:
     return xml_str
 
 
+def _cell_to_dict(cell: ET.Element) -> Dict[str, Any]:
+    """Convert an mxCell element to a dict, keeping its attributes and geometry."""
+    data: Dict[str, Any] = {
+        k: cell.get(k)
+        for k in (
+            "id",
+            "value",
+            "style",
+            "vertex",
+            "edge",
+            "parent",
+            "source",
+            "target",
+        )
+        if cell.get(k) is not None
+    }
+    geometry = cell.find("mxGeometry")
+    if geometry is not None:
+        data["geometry"] = dict(geometry.attrib)
+    return data
+
+
 def parse_mxlibrary(content: str) -> Tuple[Dict[str, Dict[str, Any]], List[str]]:
     """
     Parses an mxlibrary file content and extracts shape definitions.
@@ -44,7 +66,9 @@ def parse_mxlibrary(content: str) -> Tuple[Dict[str, Dict[str, Any]], List[str]]
     Returns:
         A tuple of (shapes_dict, errors_list) where:
         - shapes_dict: Dictionary with keys as titles and values as dicts containing
-          properties like baseStyle, width, height, and xml_class.
+          properties like baseStyle, width, height, and xml_class. ``cells`` lists
+          every mxCell of the item except the root cells (ids 0 and 1) (id, parent, source, target, style,
+          value, geometry) so multi-cell icons keep all their parts.
         - errors_list: List of error messages for shapes that couldn't be parsed.
     """
     errors: List[str] = []
@@ -110,8 +134,11 @@ def parse_mxlibrary(content: str) -> Tuple[Dict[str, Dict[str, Any]], List[str]]
                     main_cell = cell
                     break
 
-            if main_cell is None and cells:
-                main_cell = cells[0]
+            if main_cell is None:
+                # Never fall back to the root cells (ids 0 and 1).
+                main_cell = next(
+                    (c for c in cells if c.get("id") not in ("0", "1")), None
+                )
 
             if main_cell is not None:
                 style = main_cell.get("style", "")
@@ -121,6 +148,11 @@ def parse_mxlibrary(content: str) -> Tuple[Dict[str, Dict[str, Any]], List[str]]
                     "width": w,
                     "height": h,
                     "xml_class": "mxCell",
+                    "cells": [
+                        _cell_to_dict(c)
+                        for c in dict.fromkeys(cells)
+                        if c.get("id") not in ("0", "1")
+                    ],
                 }
             else:
                 errors.append(f"Item {idx} ({title}): No valid mxCell found in XML")
