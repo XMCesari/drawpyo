@@ -9,6 +9,9 @@ import zlib
 from typing import Dict, Any, List, Tuple
 import logging
 
+from .drawio_parser import _parse_cells
+from .raw import RawMxCell
+
 logger = logging.getLogger(__name__)
 
 
@@ -34,26 +37,15 @@ def _decode_library_xml(xml_encoded: str) -> str:
     return xml_str
 
 
-def _cell_to_dict(cell: ET.Element) -> Dict[str, Any]:
-    """Convert an mxCell element to a dict, keeping its attributes and geometry."""
-    data: Dict[str, Any] = {
-        k: cell.get(k)
-        for k in (
-            "id",
-            "value",
-            "style",
-            "vertex",
-            "edge",
-            "parent",
-            "source",
-            "target",
-        )
-        if cell.get(k) is not None
-    }
-    geometry = cell.find("mxGeometry")
-    if geometry is not None:
-        data["geometry"] = dict(geometry.attrib)
-    return data
+def _is_structural(cell: Any) -> bool:
+    """True for the graph-model root cell (id 0) and default layer (id 1, parent 0).
+
+    Accepts an ``ET.Element`` or a ``RawMxCell``.
+    """
+    get = cell.get if isinstance(cell, ET.Element) else lambda k: getattr(cell, k)
+    return (get("id") == "0" and get("parent") is None) or (
+        get("id") == "1" and get("parent") == "0"
+    )
 
 
 def parse_mxlibrary(content: str) -> Tuple[Dict[str, Dict[str, Any]], List[str]]:
@@ -67,8 +59,9 @@ def parse_mxlibrary(content: str) -> Tuple[Dict[str, Dict[str, Any]], List[str]]
         A tuple of (shapes_dict, errors_list) where:
         - shapes_dict: Dictionary with keys as titles and values as dicts containing
           properties like baseStyle, width, height, and xml_class. ``cells`` lists
-          every mxCell of the item except the root cells (ids 0 and 1) (id, parent, source, target, style,
-          value, geometry) so multi-cell icons keep all their parts.
+          every cell of the item as a ``RawMxCell`` (the draw.io importer's
+          representation), except the graph-model root cell and default layer.
+          It is metadata and is not applied as a style attribute.
         - errors_list: List of error messages for shapes that couldn't be parsed.
     """
     errors: List[str] = []
@@ -120,38 +113,28 @@ def parse_mxlibrary(content: str) -> Tuple[Dict[str, Dict[str, Any]], List[str]]
             except ET.ParseError:
                 root_element = ET.fromstring(f"<root>{xml_str}</root>")
 
-            cells = []
+            container = ET.Element("root")
+            container.append(root_element)
+            elements = [c for c in container.iter("mxCell") if not _is_structural(c)]
 
-            if root_element.tag == "mxCell":
-                cells.append(root_element)
-
-            for cell in root_element.iter("mxCell"):
-                cells.append(cell)
-
-            main_cell = None
-            for cell in cells:
-                if cell.get("vertex") == "1":
-                    main_cell = cell
-                    break
-
-            if main_cell is None:
-                # Never fall back to the root cells (ids 0 and 1).
-                main_cell = next(
-                    (c for c in cells if c.get("id") not in ("0", "1")), None
-                )
+            main_cell = next((c for c in elements if c.get("vertex") == "1"), None)
+            if main_cell is None and elements:
+                main_cell = elements[0]
 
             if main_cell is not None:
-                style = main_cell.get("style", "")
-
+                # Reuse the draw.io importer so edge waypoints and object/UserObject
+                # wrappers are kept.
+                # shortcut: cells without an id are skipped by the importer, so
+                # they only contribute to baseStyle; revisit if such items matter.
                 shapes[title] = {
-                    "baseStyle": style,
+                    "baseStyle": main_cell.get("style", ""),
                     "width": w,
                     "height": h,
                     "xml_class": "mxCell",
                     "cells": [
-                        _cell_to_dict(c)
-                        for c in dict.fromkeys(cells)
-                        if c.get("id") not in ("0", "1")
+                        c
+                        for c in _parse_cells(container).values()
+                        if not _is_structural(c)
                     ],
                 }
             else:

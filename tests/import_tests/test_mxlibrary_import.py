@@ -411,12 +411,13 @@ class TestMultiCellItems:
     def _check(self, xml: str):
         shapes, errors = parse_mxlibrary(self._library(xml))
         assert errors == []
-        cells = {c["id"]: c for c in shapes["Multi"]["cells"]}
+        cells = {c.id: c for c in shapes["Multi"]["cells"]}
         assert sorted(cells) == ["2", "3", "4", "5"]
-        assert cells["3"]["parent"] == "2"
-        assert cells["3"]["style"] == "shape=stencil(aaa);"
-        assert cells["3"]["geometry"]["x"] == "5"
-        assert cells["5"]["source"] == "3" and cells["5"]["target"] == "4"
+        assert cells["3"].parent == "2"
+        assert cells["3"].style == "shape=stencil(aaa);"
+        assert cells["3"].geometry.x == 5.0
+        assert cells["5"].source == "3" and cells["5"].target == "4"
+        assert cells["5"].is_edge and cells["3"].is_vertex
 
     def test_plain_xml(self):
         self._check(self.GRAPH_XML)
@@ -445,7 +446,7 @@ class TestMultiCellItems:
         )
         shapes, errors = parse_mxlibrary(self._library(xml))
         assert errors == []
-        ids = [c["id"] for c in shapes["Multi"]["cells"]]
+        ids = [c.id for c in shapes["Multi"]["cells"]]
         assert ids == ["2", "3"]
 
     def test_base_style_skips_root_cells_without_vertex(self):
@@ -460,3 +461,41 @@ class TestMultiCellItems:
         shapes, errors = parse_mxlibrary(self._library(xml))
         assert errors == []
         assert shapes["Multi"]["baseStyle"] == "fillColor=none;strokeColor=none;"
+
+    def test_waypoints_and_wrappers_kept(self):
+        xml = (
+            '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>'
+            '<object label="L" id="2" foo="bar"><mxCell vertex="1" style="a;" parent="1">'
+            '<mxGeometry width="10" height="10" as="geometry"/></mxCell></object>'
+            '<mxCell id="3" vertex="1" style="b;" parent="1"/>'
+            '<mxCell id="4" edge="1" source="2" target="3" parent="1">'
+            '<mxGeometry relative="1" as="geometry"><Array as="points">'
+            '<mxPoint x="7" y="9"/></Array></mxGeometry></mxCell>'
+            "</root></mxGraphModel>"
+        )
+        shapes, errors = parse_mxlibrary(self._library(xml))
+        assert errors == []
+        cells = {c.id: c for c in shapes["Multi"]["cells"]}
+        assert cells["2"].object_attributes["foo"] == "bar"
+        assert cells["4"].geometry.points == [(7.0, 9.0)]
+
+    def test_standalone_cells_with_id_0_or_1_kept(self):
+        # Only the graph-model root (id 0) and default layer (id 1, parent 0) are structural.
+        xml = '<mxCell id="1" vertex="1" style="s1;" parent="9"/>'
+        shapes, errors = parse_mxlibrary(self._library(xml))
+        assert errors == []
+        assert [c.id for c in shapes["Multi"]["cells"]] == ["1"]
+        assert shapes["Multi"]["baseStyle"] == "s1;"
+
+    def test_cells_not_leaked_into_object_style(self):
+        from drawpyo.diagram.objects import object_from_library
+
+        for xml in (
+            self.GRAPH_XML,
+            '<mxCell id="2" vertex="1" style="fillColor=#fff;" parent="1"/>',
+        ):
+            shapes, errors = parse_mxlibrary(self._library(xml))
+            assert errors == []
+            obj = object_from_library(shapes, "Multi")
+            assert "cells" not in obj.style_attributes
+            assert "cells" not in obj.style
