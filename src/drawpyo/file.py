@@ -66,14 +66,21 @@ class File(XMLBase):
             page (drawpyo.diagram.Page or str or int): A Page object that's currently contained in the file
         """
         logger.info(f"🗑️ Page deleted: '{page.__repr__()}'")
+        target = None
         if isinstance(page, int):
+            target = self.pages[page]
             del self.pages[page]
         elif isinstance(page, str):
-            for pg in self.pages:
+            for pg in list(self.pages):
                 if pg.name == page:
+                    target = pg
                     self.pages.remove(pg)
+                    break
         elif isinstance(page, Page):
+            target = page
             self.pages.remove(page)
+        if target is not None:
+            target._file = None
 
     def stats(self) -> str:
         """This function returns a string summarizing the file's properties.

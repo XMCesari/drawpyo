@@ -1,3 +1,4 @@
+from drawpyo.diagram_types.binary_tree import BinaryTreeDiagram
 import drawpyo
 import pytest
 
@@ -126,3 +127,50 @@ def test_tree_diagram_from_dict_build_error_preserves_shared_file():
         )
 
     assert shared_file.pages == []
+
+
+def test_binary_tree_diagram_from_dict_failed_call_preserves_shared_file():
+    shared_file = drawpyo.File()
+    existing_page = drawpyo.Page(file=shared_file, name="Existing")
+    with pytest.raises(ValueError):
+        BinaryTreeDiagram.from_dict(
+            {"Root": {"A": "B"}},
+            file=shared_file,
+            coloring="invalid",
+        )
+    assert shared_file.pages == [existing_page]
+
+
+def test_binary_tree_diagram_from_dict_layout_error_preserves_shared_file():
+    shared_file = drawpyo.File()
+
+    def boom_factory(**kwargs):
+        raise RuntimeError("layout boom")
+
+    with pytest.raises(RuntimeError, match="layout boom"):
+        BinaryTreeDiagram.from_dict(
+            {"Root": {"Left": None, "Right": None}},
+            file=shared_file,
+            group_factory=boom_factory,
+        )
+    assert shared_file.pages == []
+
+
+def test_remove_page_clears_page_file_reference():
+    shared_file = drawpyo.File()
+    page = drawpyo.Page(file=shared_file, name="Temp")
+    assert page.file is shared_file
+    shared_file.remove_page(page)
+    assert page.file is None
+    assert shared_file.pages == []
+
+
+def test_multiple_tree_diagrams_serialize_separate_pages():
+    shared_file = drawpyo.File(file_path="/tmp", file_name="multi-trees.drawio")
+    tree_a = TreeDiagram.from_dict({"A": "a1"}, file=shared_file, page_name="TreeA")
+    tree_b = TreeDiagram.from_dict({"B": "b1"}, file=shared_file, page_name="TreeB")
+    assert [p.name for p in shared_file.pages] == ["TreeA", "TreeB"]
+    assert any(obj.value == "A" for obj in tree_a.page.objects)
+    assert any(obj.value == "B" for obj in tree_b.page.objects)
+    assert not any(obj.value == "B" for obj in tree_a.page.objects)
+    assert not any(obj.value == "A" for obj in tree_b.page.objects)
