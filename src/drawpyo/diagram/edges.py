@@ -99,6 +99,7 @@ class Edge(DiagramBase):
         self.user_object_attributes: Dict[str, str] = dict(
             kwargs.get("user_object_attributes", {})
         )
+        self._sync_wrapper_owned_fields()
 
         # Style
         self.color_scheme: Optional[ColorScheme] = kwargs.get("color_scheme", None)
@@ -614,29 +615,19 @@ class Edge(DiagramBase):
             wrapper_tag = "UserObject"
             wrapper_attrs = self.user_object_attributes
         elif self.object_attributes:
-            wrapper_tag = "object"
+            wrapper_tag = (
+                "UserObject" if (self.tag or self.tooltip or self.link) else "object"
+            )
             wrapper_attrs = self.object_attributes
         if wrapper_tag and wrapper_attrs is not None:
             return (
-                self._wrapper_open_tag(wrapper_tag, wrapper_attrs)
+                self._format_wrapper_open_tag(wrapper_tag, wrapper_attrs)
                 + "\n  "
                 + tag.replace("\n", "\n  ")
                 + f"\n</{wrapper_tag}>"
             )
         return tag
 
-    def _wrapper_open_tag(self, tag: str, attrs: Dict[str, str]) -> str:
-        attrs = {k: v for k, v in attrs.items() if v is not None}
-        if "label" not in attrs and self.value is not None:
-            attrs["label"] = self.value
-        if "id" not in attrs:
-            attrs["id"] = self.id
-
-        open_tag = f"<{tag}"
-        for att, value in attrs.items():
-            xml_parameter = self.xml_ify(str(value))
-            open_tag = open_tag + " " + att + '="' + xml_parameter + '"'
-        return open_tag + ">"
 
 
 class BasicEdge(Edge):

@@ -157,6 +157,7 @@ class Object(DiagramBase):
         self.user_object_attributes: Dict[str, str] = dict(
             kwargs.get("user_object_attributes", {})
         )
+        self._sync_wrapper_owned_fields()
 
         # Geometry
         self.position: Optional[tuple] = position
@@ -216,7 +217,7 @@ class Object(DiagramBase):
         self.text_format: Optional[TextFormat] = kwargs.get("text_format", TextFormat())
         if not self.text_format.fontColor and self.color_scheme:
             self.text_format.fontColor = self.color_scheme.font_color
-        self.value: Optional[str] = value
+        self._value: Optional[str] = value
 
         # If a parent was passed in, reactivate the parents autoexpanding and update it
         if "parent" in kwargs:
@@ -375,12 +376,19 @@ class Object(DiagramBase):
             )
 
     @property
+    def value(self) -> Optional[str]:
+        return self._value
+
+    @value.setter
+    def value(self, value: Optional[str]) -> None:
+        self._value = value
+        self._sync_wrapper_field("label", value)
+
+    @property
     def attributes(self) -> Dict[str, Any]:
         id_value = self.id
         value_value = self.value
-        if not (self.tag or self.tooltip) and (
-            self.object_attributes or self.user_object_attributes
-        ):
+        if self.object_attributes or self.user_object_attributes:
             id_value = None
             value_value = None
         return {
@@ -739,37 +747,25 @@ class Object(DiagramBase):
         tag: str = (
             self.xml_open_tag + "\n  " + self.geometry.xml + "\n" + self.xml_close_tag
         )
-        if self.tag or self.tooltip:
-            return tag
         wrapper_tag = None
         wrapper_attrs = None
         if self.user_object_attributes:
             wrapper_tag = "UserObject"
             wrapper_attrs = self.user_object_attributes
         elif self.object_attributes:
-            wrapper_tag = "object"
+            wrapper_tag = (
+                "UserObject" if (self.tag or self.tooltip or self.link) else "object"
+            )
             wrapper_attrs = self.object_attributes
         if wrapper_tag and wrapper_attrs is not None:
             return (
-                self._wrapper_open_tag(wrapper_tag, wrapper_attrs)
+                self._format_wrapper_open_tag(wrapper_tag, wrapper_attrs)
                 + "\n  "
                 + tag.replace("\n", "\n  ")
                 + f"\n</{wrapper_tag}>"
             )
         return tag
 
-    def _wrapper_open_tag(self, tag: str, attrs: Dict[str, str]) -> str:
-        attrs = {k: v for k, v in attrs.items() if v is not None}
-        if "label" not in attrs and self.value is not None:
-            attrs["label"] = self.value
-        if "id" not in attrs:
-            attrs["id"] = self.id
-
-        open_tag = f"<{tag}"
-        for att, value in attrs.items():
-            xml_parameter = self.xml_ify(str(value))
-            open_tag = open_tag + " " + att + '="' + xml_parameter + '"'
-        return open_tag + ">"
 
 
 class BasicObject(Object):

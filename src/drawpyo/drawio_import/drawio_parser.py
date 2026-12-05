@@ -61,7 +61,7 @@ class ParsedDiagram:
 
         if include_shapes:
             for shape in self.shapes:
-                _update_page_links(shape, page)
+                _update_page_links(shape, page, source_page_id=self.page_id)
                 shape.page = page
             if dx or dy:
                 for shape in self.shapes:
@@ -73,7 +73,7 @@ class ParsedDiagram:
 
         if include_edges:
             for edge in self.edges:
-                _update_page_links(edge, page)
+                _update_page_links(edge, page, source_page_id=self.page_id)
                 edge.page = page
             if dx or dy:
                 for edge in self.edges:
@@ -137,20 +137,41 @@ def _build_raw_cell(
     return cell
 
 
-def _update_page_links(element: DiagramBase, page: Page) -> None:
-    """
-    Updates the 'link' attribute of user object attributes if it points to a Draw.io page.
+def _update_page_links(
+    element: DiagramBase,
+    page: Page,
+    *,
+    source_page_id: Optional[str] = None,
+) -> None:
+    """Remap internal page links that pointed at the imported source page.
 
-    Args:
-        element: The diagram element (shape or edge) to update.
-        page: The target Page instance.
+    Only links whose ``data:page/id,<id>`` target equals ``source_page_id`` are
+    rewritten to the destination page's diagram id. Links to other pages are
+    left unchanged so multi-page imports do not collapse into self-references.
+    When ``source_page_id`` is unknown, page links are left untouched.
     """
+
+    def remap(link: Optional[str]) -> Optional[str]:
+        if not link or not str(link).startswith("data:page/id,"):
+            return link
+        if source_page_id is None:
+            return link
+        old_id = str(link).split(",", 1)[1]
+        if old_id == str(source_page_id):
+            return f"data:page/id,{page.diagram.id}"
+        return link
+
     user_attrs = getattr(element, "user_object_attributes", None)
-    if not user_attrs:
-        return
-    link = user_attrs.get("link")
-    if link and link.startswith("data:page/id,"):
-        user_attrs["link"] = f"data:page/id,{page.diagram.id}"
+    if user_attrs:
+        updated = remap(user_attrs.get("link"))
+        if updated is None:
+            user_attrs.pop("link", None)
+        elif updated != user_attrs.get("link"):
+            user_attrs["link"] = updated
+    elem_link = getattr(element, "link", None)
+    remapped = remap(elem_link)
+    if remapped != elem_link:
+        element.link = remapped
 
 
 def _parse_drawio_xml(xml_string: str) -> Dict[str, RawMxCell]:
@@ -282,9 +303,17 @@ def _build_vertices(raw_cells: Dict[str, RawMxCell]) -> Dict[str, DiagramBase]:
         if not cell.is_vertex:
             continue
 
+        wrapper_attrs = cell.user_object_attributes or cell.object_attributes or {}
+        value = cell.value if cell.value is not None else wrapper_attrs.get("label", "")
+        link = wrapper_attrs.get("link")
+        link_target = wrapper_attrs.get("linkTarget") if link is not None else None
         obj = Object(
             id=cell.id,
-            value=cell.value or "",
+            value=value,
+            tag=wrapper_attrs.get("tags"),
+            tooltip=wrapper_attrs.get("tooltip"),
+            link=link,
+            link_target=link_target,
             object_attributes=cell.object_attributes,
             user_object_attributes=cell.user_object_attributes,
         )
@@ -349,8 +378,15 @@ def _build_edges(raw_cells: Dict[str, RawMxCell], elements: Dict[str, DiagramBas
         if not cell.is_edge:
             continue
 
+        wrapper_attrs = cell.user_object_attributes or cell.object_attributes or {}
+        link = wrapper_attrs.get("link")
+        link_target = wrapper_attrs.get("linkTarget") if link is not None else None
         e = Edge(
             id=cell.id,
+            tag=wrapper_attrs.get("tags"),
+            tooltip=wrapper_attrs.get("tooltip"),
+            link=link,
+            link_target=link_target,
             object_attributes=cell.object_attributes,
             user_object_attributes=cell.user_object_attributes,
         )
@@ -367,7 +403,7 @@ def _build_edges(raw_cells: Dict[str, RawMxCell], elements: Dict[str, DiagramBas
             for x, y in cell.geometry.points:
                 e.add_point(int(x), int(y))
 
-        e.label = cell.value
+        e.label = cell.value if cell.value is not None else wrapper_attrs.get("label")
         elements[cell.id] = e
 
 
