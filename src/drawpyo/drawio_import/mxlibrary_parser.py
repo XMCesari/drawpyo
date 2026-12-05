@@ -9,6 +9,9 @@ import zlib
 from typing import Dict, Any, List, Tuple
 import logging
 
+from .drawio_parser import _parse_cells
+from .raw import RawMxCell
+
 logger = logging.getLogger(__name__)
 
 
@@ -34,6 +37,23 @@ def _decode_library_xml(xml_encoded: str) -> str:
     return xml_str
 
 
+def _is_structural(cell: Any) -> bool:
+    """True for the graph-model root cell (id 0) and default layer (id 1, parent 0).
+
+    A cell marked as vertex or edge is real content and never structural, even
+    with those ids. Accepts an ``ET.Element`` or a ``RawMxCell``.
+    """
+    if isinstance(cell, ET.Element):
+        cell_id, parent = cell.get("id"), cell.get("parent")
+        is_shape = cell.get("vertex") == "1" or cell.get("edge") == "1"
+    else:
+        cell_id, parent = cell.id, cell.parent
+        is_shape = cell.is_vertex or cell.is_edge
+    if is_shape:
+        return False
+    return (cell_id == "0" and parent is None) or (cell_id == "1" and parent == "0")
+
+
 def parse_mxlibrary(content: str) -> Tuple[Dict[str, Dict[str, Any]], List[str]]:
     """
     Parses an mxlibrary file content and extracts shape definitions.
@@ -44,7 +64,10 @@ def parse_mxlibrary(content: str) -> Tuple[Dict[str, Dict[str, Any]], List[str]]
     Returns:
         A tuple of (shapes_dict, errors_list) where:
         - shapes_dict: Dictionary with keys as titles and values as dicts containing
-          properties like baseStyle, width, height, and xml_class.
+          properties like baseStyle, width, height, and xml_class. ``cells`` lists
+          every cell of the item as a ``RawMxCell`` (the draw.io importer's
+          representation), except the graph-model root cell and default layer.
+          It is metadata and is not applied as a style attribute.
         - errors_list: List of error messages for shapes that couldn't be parsed.
     """
     errors: List[str] = []
@@ -96,31 +119,29 @@ def parse_mxlibrary(content: str) -> Tuple[Dict[str, Dict[str, Any]], List[str]]
             except ET.ParseError:
                 root_element = ET.fromstring(f"<root>{xml_str}</root>")
 
-            cells = []
+            container = ET.Element("root")
+            container.append(root_element)
+            elements = [c for c in container.iter("mxCell") if not _is_structural(c)]
 
-            if root_element.tag == "mxCell":
-                cells.append(root_element)
-
-            for cell in root_element.iter("mxCell"):
-                cells.append(cell)
-
-            main_cell = None
-            for cell in cells:
-                if cell.get("vertex") == "1":
-                    main_cell = cell
-                    break
-
-            if main_cell is None and cells:
-                main_cell = cells[0]
+            main_cell = next((c for c in elements if c.get("vertex") == "1"), None)
+            if main_cell is None and elements:
+                main_cell = elements[0]
 
             if main_cell is not None:
-                style = main_cell.get("style", "")
-
+                # Reuse the draw.io importer so edge waypoints and object/UserObject
+                # wrappers are kept.
+                # shortcut: cells without an id are skipped by the importer, so
+                # they only contribute to baseStyle; revisit if such items matter.
                 shapes[title] = {
-                    "baseStyle": style,
+                    "baseStyle": main_cell.get("style", ""),
                     "width": w,
                     "height": h,
                     "xml_class": "mxCell",
+                    "cells": [
+                        c
+                        for c in _parse_cells(container).values()
+                        if not _is_structural(c)
+                    ],
                 }
             else:
                 errors.append(f"Item {idx} ({title}): No valid mxCell found in XML")
