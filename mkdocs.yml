@@ -30,6 +30,7 @@ nav:
       - Load Diagrams: usage/load_diagrams.md
       - Color Management: usage/color_management.md
       - Objects: usage/objects.md
+      - Object Links: usage/object_links.md
       - Parent and Child Objects: usage/parent_child_objects.md
       - Extended Objects: usage/extended_objects.md
       - Edges: usage/edges.md

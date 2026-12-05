@@ -61,7 +61,7 @@ class ParsedDiagram:
 
         if include_shapes:
             for shape in self.shapes:
-                _update_page_links(shape, page)
+                _update_page_links(shape, page, source_page_id=self.page_id)
                 shape.page = page
             if dx or dy:
                 for shape in self.shapes:
@@ -73,7 +73,7 @@ class ParsedDiagram:
 
         if include_edges:
             for edge in self.edges:
-                _update_page_links(edge, page)
+                _update_page_links(edge, page, source_page_id=self.page_id)
                 edge.page = page
             if dx or dy:
                 for edge in self.edges:
@@ -137,22 +137,41 @@ def _build_raw_cell(
     return cell
 
 
-def _update_page_links(element: DiagramBase, page: Page) -> None:
-    """
-    Updates the 'link' attribute of user object attributes if it points to a Draw.io page.
+def _update_page_links(
+    element: DiagramBase,
+    page: Page,
+    *,
+    source_page_id: Optional[str] = None,
+) -> None:
+    """Remap internal page links that pointed at the imported source page.
 
-    Args:
-        element: The diagram element (shape or edge) to update.
-        page: The target Page instance.
+    Only links whose ``data:page/id,<id>`` target equals ``source_page_id`` are
+    rewritten to the destination page's diagram id. Links to other pages are
+    left unchanged so multi-page imports do not collapse into self-references.
+    When ``source_page_id`` is unknown, page links are left untouched.
     """
+
+    def remap(link: Optional[str]) -> Optional[str]:
+        if not link or not str(link).startswith("data:page/id,"):
+            return link
+        if source_page_id is None:
+            return link
+        old_id = str(link).split(",", 1)[1]
+        if old_id == str(source_page_id):
+            return f"data:page/id,{page.diagram.id}"
+        return link
+
     user_attrs = getattr(element, "user_object_attributes", None)
     if user_attrs:
-        link = user_attrs.get("link")
-        if link and link.startswith("data:page/id,"):
-            user_attrs["link"] = f"data:page/id,{page.diagram.id}"
+        updated = remap(user_attrs.get("link"))
+        if updated is None:
+            user_attrs.pop("link", None)
+        elif updated != user_attrs.get("link"):
+            user_attrs["link"] = updated
     elem_link = getattr(element, "link", None)
-    if elem_link and elem_link.startswith("data:page/id,"):
-        element.link = f"data:page/id,{page.diagram.id}"
+    remapped = remap(elem_link)
+    if remapped != elem_link:
+        element.link = remapped
 
 
 def _parse_drawio_xml(xml_string: str) -> Dict[str, RawMxCell]:
