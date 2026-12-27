@@ -90,17 +90,29 @@ class Page:
         return f"drawpyo Page - {self.name}"
 
     def remove(self) -> None:
-        """This function removes the Page from its linked File object then deletes itself."""
+        """Remove this page from its linked file."""
         if self.file is not None:
             self.file.remove_page(self)
-        del self
 
     def add_object(self, obj: Any) -> None:
         if obj not in self.objects:
             self.objects.append(obj)
 
-    def remove_object(self, obj: Any) -> None:
-        self.objects.remove(obj)
+    def remove_object(self, obj: Any, *, cascade: bool = True) -> None:
+        """Remove a member of this page and its dependent diagram elements."""
+        from .diagram.base_diagram import DiagramBase
+        from .diagram.removal import remove_element
+
+        if getattr(obj, "page", None) not in (None, self):
+            raise ValueError("Cannot remove an element belonging to another page")
+        if obj not in self.objects:
+            return
+        if obj.id in (0, 1):
+            raise ValueError("Cannot remove the root or default layer cell")
+        if isinstance(obj, DiagramBase):
+            remove_element(obj, cascade=cascade, page=self)
+        else:
+            self.objects.remove(obj)
 
     @property
     def name(self) -> str:

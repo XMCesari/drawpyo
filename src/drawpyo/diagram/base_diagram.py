@@ -181,7 +181,9 @@ class DiagramBase(XMLBase):
 
     @xml_parent.deleter
     def xml_parent(self) -> None:
-        self._xml_parent.remove_object(self)
+        children = getattr(self._xml_parent, "children", ())
+        if self in children:
+            self._xml_parent.remove_object(self)
         self._xml_parent = None
 
     # Page property
@@ -207,7 +209,8 @@ class DiagramBase(XMLBase):
 
     @page.deleter
     def page(self) -> None:
-        self._page.remove_object(self)
+        if self._page is not None and self in self._page.objects:
+            self._page.objects.remove(self)
         self._page = None
 
     def add_object(self, obj: DiagramBase) -> None:
