@@ -421,6 +421,10 @@ class Edge(DiagramBase):
         else:
             return None
 
+    @startFill.setter
+    def startFill(self, val: Optional[bool]) -> None:
+        self.endFill_source = bool(val)
+
     @property
     def endArrow(self) -> Optional[str]:
         """What graphic the edge should be rendered with at the target
@@ -445,6 +449,10 @@ class Edge(DiagramBase):
             return self.endFill_target
         else:
             return None
+
+    @endFill.setter
+    def endFill(self, val: Optional[bool]) -> None:
+        self.endFill_target = bool(val)
 
     # Base Line Style
 

@@ -323,3 +323,36 @@ def test_invalid_document_raises_value_error(tmp_path, xml):
 
     with pytest.raises(ValueError):
         load_diagram(str(path))
+
+
+@pytest.mark.parametrize(
+    "end_kwargs, expected",
+    [
+        (
+            {"line_end_target": "block", "endFill_target": True},
+            {"line_end_target": "block", "endFill_target": True},
+        ),
+        (
+            {"line_end_source": "block", "endFill_source": True},
+            {"line_end_source": "block", "endFill_source": True},
+        ),
+        (
+            {"line_end_target": "block", "endFill_target": False},
+            {"line_end_target": "block", "endFill_target": False},
+        ),
+    ],
+)
+def test_edge_arrow_fill_roundtrip(tmp_path, end_kwargs, expected):
+    """Edges with a fillable arrowhead can be written then loaded again."""
+    out = File(file_path=str(tmp_path), file_name="edge.drawio")
+    page = Page(file=out)
+    a = Object(page=page, value="a")
+    b = Object(page=page, value="b", position=(200, 0))
+    Edge(page=page, source=a, target=b, **end_kwargs)
+    out.write()
+
+    loaded = load_diagram(str(tmp_path / "edge.drawio"))
+    edges = list(loaded.edges)
+    assert len(edges) == 1
+    for name, value in expected.items():
+        assert getattr(edges[0], name) == value
