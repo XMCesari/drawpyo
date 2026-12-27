@@ -53,14 +53,24 @@ class File(XMLBase):
             "type": self.type,
         }
 
+    def _detach_page(self, page: Page) -> None:
+        """Remove a page from this file and clear its back-reference if owned here."""
+        self.pages = [pg for pg in self.pages if pg is not page]
+        if getattr(page, "_file", None) is self:
+            page._file = None
+
     def add_page(self, page: Page) -> None:
         """Add a page to the file.
 
         Args:
             page (drawpyo.diagram.Page): A Page object
         """
+        previous_file = getattr(page, "_file", None)
+        if previous_file is not None and previous_file is not self:
+            previous_file._detach_page(page)
+        if not any(pg is page for pg in self.pages):
+            self.pages.append(page)
         page._file = self
-        self.pages.append(page)
 
     def remove_page(self, page: Union[Page, str, int]) -> None:
         """Remove a page from the file. The page argument can be either a Page object, the integer number of the page, or the string name of the page.
@@ -69,14 +79,18 @@ class File(XMLBase):
             page (drawpyo.diagram.Page or str or int): A Page object that's currently contained in the file
         """
         logger.info(f"🗑️ Page deleted: '{page.__repr__()}'")
-        if isinstance(page, int):
-            del self.pages[page]
+        if isinstance(page, int) and not isinstance(page, bool):
+            removed = self.pages.pop(page)
+            if getattr(removed, "_file", None) is self:
+                removed._file = None
         elif isinstance(page, str):
-            for pg in self.pages:
-                if pg.name == page:
-                    self.pages.remove(pg)
+            matches = [pg for pg in self.pages if pg.name == page]
+            for pg in matches:
+                self._detach_page(pg)
         elif isinstance(page, Page):
-            self.pages.remove(page)
+            if not any(pg is page for pg in self.pages):
+                raise ValueError("list.remove(x): x not in list")
+            self._detach_page(page)
 
     def stats(self) -> str:
         """This function returns a string summarizing the file's properties.

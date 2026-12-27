@@ -38,7 +38,8 @@ class Page:
         super().__init__()
         self.id: int = id(self)
 
-        self.file: Optional[File] = file
+        self._file: Optional[Any] = None
+        self.file = file
         self.objects: List[Any] = kwargs.get("objects", [])
 
         # There are two empty top level objects in every Draw.io diagram
@@ -116,14 +117,20 @@ class Page:
 
     @file.setter
     def file(self, f: Optional[Any]) -> None:
-        if f is not None:
-            f.add_page(self)
-        self._file = f
+        if f is None:
+            if self._file is not None:
+                self._file._detach_page(self)
+            else:
+                self._file = None
+            return
+        if f is self._file and any(pg is self for pg in f.pages):
+            return
+        f.add_page(self)
 
     @file.deleter
     def file(self) -> None:
-        self._file.remove_page(self)
-        self._file = None
+        if self._file is not None:
+            self._file._detach_page(self)
 
     ###########################################################
     # XML Generation
