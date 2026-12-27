@@ -81,6 +81,39 @@ class TestPageInit:
         assert page.file == empty_file
         assert page in empty_file.pages
 
+    def test_reassign_file_moves_page(self) -> None:
+        """Checks that reassigning Page.file detaches it from the previous file"""
+        file_a = drawpyo.File(file_name="a.drawio")
+        file_b = drawpyo.File(file_name="b.drawio")
+        page = drawpyo.Page(file=file_a, name="Moved")
+
+        page.file = file_b
+        page.file = file_b
+
+        assert file_a.pages == []
+        assert file_b.pages == [page]
+        assert page.file is file_b
+
+    def test_set_file_none_and_delete_file(self, empty_file: drawpyo.File) -> None:
+        """Checks detaching via Page.file = None and del Page.file, then reattaching"""
+        page = drawpyo.Page(file=empty_file)
+
+        page.file = None
+        assert empty_file.pages == []
+        assert page.file is None
+
+        # Deleting when already detached is a no-op
+        del page.file
+        assert page.file is None
+
+        page.file = empty_file
+        assert empty_file.pages == [page]
+        assert page.file is empty_file
+
+        del page.file
+        assert empty_file.pages == []
+        assert page.file is None
+
 
 class TestPageXML:
     """Tests XML generation for the page"""

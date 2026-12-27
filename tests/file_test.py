@@ -68,6 +68,28 @@ class TestFileAddPage:
         assert empty_file.pages[1] == page_2
         assert empty_file.pages[2] == page_3
 
+    def test_add_page_is_idempotent(self, empty_file: drawpyo.File) -> None:
+        """Checks that adding the same page multiple times does not duplicate it"""
+        page = drawpyo.Page()
+        empty_file.add_page(page)
+        empty_file.add_page(page)
+        page.file = empty_file
+
+        assert empty_file.pages == [page]
+        assert page.file is empty_file
+
+    def test_add_page_moves_from_previous_file(self) -> None:
+        """Checks that adding a page to a new file detaches it from the old file"""
+        file_a = drawpyo.File(file_name="a.drawio")
+        file_b = drawpyo.File(file_name="b.drawio")
+        page = drawpyo.Page(file=file_a, name="Moved")
+
+        file_b.add_page(page)
+
+        assert page not in file_a.pages
+        assert file_b.pages == [page]
+        assert page.file is file_b
+
 
 class TestFileRemovePage:
     """Tests for deleting pages from a file"""
@@ -84,17 +106,35 @@ class TestFileRemovePage:
         assert len(empty_file.pages) == 2
         assert page_2 in empty_file.pages
         assert page_3 in empty_file.pages
+        assert page_1.file is None
 
     def test_remove_page_by_name(self, empty_file: drawpyo.File) -> None:
         """Checks for deletion of a page by name"""
-        drawpyo.Page(file=empty_file, name="Page-1")
-        drawpyo.Page(file=empty_file, name="Page-2")
+        page_1 = drawpyo.Page(file=empty_file, name="Page-1")
+        page_2 = drawpyo.Page(file=empty_file, name="Page-2")
 
         assert len(empty_file.pages) == 2
 
         empty_file.remove_page("Page-1")
         assert len(empty_file.pages) == 1
         assert empty_file.pages[0].name == "Page-2"
+        assert page_1.file is None
+        assert page_2.file is empty_file
+
+    def test_remove_adjacent_pages_with_same_name(
+        self, empty_file: drawpyo.File
+    ) -> None:
+        """Checks that removing by name removes all adjacent matches and clears back-refs"""
+        page_1 = drawpyo.Page(file=empty_file, name="Dup")
+        page_2 = drawpyo.Page(file=empty_file, name="Dup")
+        page_3 = drawpyo.Page(file=empty_file, name="Keep")
+
+        empty_file.remove_page("Dup")
+
+        assert empty_file.pages == [page_3]
+        assert page_1.file is None
+        assert page_2.file is None
+        assert page_3.file is empty_file
 
     def test_remove_page_by_index(self, empty_file: drawpyo.File) -> None:
         """Checks for page deletion by index"""
@@ -106,6 +146,20 @@ class TestFileRemovePage:
         empty_file.remove_page(0)
         assert len(empty_file.pages) == 1
         assert empty_file.pages[0] == page_2
+        assert page_1.file is None
+        assert page_2.file is empty_file
+
+    def test_remove_unowned_page_raises_value_error(self) -> None:
+        """Checks that removing a page not in the file raises ValueError without detaching its owner"""
+        file_a = drawpyo.File(file_name="a.drawio")
+        file_b = drawpyo.File(file_name="b.drawio")
+        page = drawpyo.Page(file=file_a)
+
+        with pytest.raises(ValueError):
+            file_b.remove_page(page)
+
+        assert page.file is file_a
+        assert file_a.pages == [page]
 
     def test_page_remove_from_file(self, empty_file: drawpyo.File) -> None:
         """Checks if a page has been deleted via the page method"""
@@ -115,6 +169,7 @@ class TestFileRemovePage:
 
         page.remove()
         assert len(empty_file.pages) == 0
+        assert page.file is None
 
     def test_remove_all_pages(self, empty_file: drawpyo.File) -> None:
         """Checks if all pages have been deleted"""
