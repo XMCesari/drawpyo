@@ -4,6 +4,7 @@ Tests for the File class.
 A File is a Draw.io file (.drawio), which can contain one or more diagram pages.
 """
 
+import os
 import drawpyo
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -249,3 +250,68 @@ class TestFileWrite:
         assert diagram.write() == str(target)
         assert ET.parse(target).find("diagram").get("name") == page.name
         assert list(tmp_path.iterdir()) == [target]
+
+    def test_overwrite_preserves_file_on_missing_parent_dotdot(
+        self, tmp_path: Path
+    ) -> None:
+        target = tmp_path / "saved.drawio"
+        target.write_bytes(b"<mxfile/>")
+        diagram = drawpyo.File(file_path=tmp_path, file_name=target.name)
+        drawpyo.Page(file=diagram)
+
+        with pytest.raises(FileNotFoundError):
+            diagram.write(file_name="missing/../saved.drawio")
+
+        assert target.read_bytes() == b"<mxfile/>"
+        assert list(tmp_path.iterdir()) == [target]
+
+    def test_overwrite_preserves_file_on_trailing_slash(self, tmp_path: Path) -> None:
+        target = tmp_path / "saved.drawio"
+        target.write_bytes(b"<mxfile/>")
+        diagram = drawpyo.File(file_path=tmp_path, file_name=target.name)
+        drawpyo.Page(file=diagram)
+
+        expected_exc = IsADirectoryError if os.name == "posix" else OSError
+        with pytest.raises(expected_exc):
+            diagram.write(file_name="saved.drawio/")
+
+        assert target.read_bytes() == b"<mxfile/>"
+        assert list(tmp_path.iterdir()) == [target]
+
+    def test_overwrite_preserves_file_when_parent_is_file(self, tmp_path: Path) -> None:
+        target = tmp_path / "saved.drawio"
+        target.write_bytes(b"<mxfile/>")
+        diagram = drawpyo.File(file_path=tmp_path, file_name=target.name)
+        drawpyo.Page(file=diagram)
+
+        with pytest.raises(NotADirectoryError):
+            diagram.write(file_name="saved.drawio/nested.drawio")
+
+        assert target.read_bytes() == b"<mxfile/>"
+        assert list(tmp_path.iterdir()) == [target]
+
+    def test_overwrite_follows_valid_symlink_and_rejects_broken_dotdot_symlink(
+        self, tmp_path: Path
+    ) -> None:
+        real_dir = tmp_path / "real"
+        real_dir.mkdir()
+        target = real_dir / "saved.drawio"
+        target.write_bytes(b"<mxfile/>")
+        link = tmp_path / "link.drawio"
+        broken_link = tmp_path / "broken.drawio"
+        try:
+            link.symlink_to(target)
+            broken_link.symlink_to(real_dir / "missing" / ".." / "saved.drawio")
+        except OSError:
+            pytest.skip("symlinks unavailable in this environment")
+
+        diagram = drawpyo.File(file_path=tmp_path, file_name="broken.drawio")
+        drawpyo.Page(file=diagram, name="Updated")
+
+        with pytest.raises(FileNotFoundError):
+            diagram.write()
+        assert target.read_bytes() == b"<mxfile/>"
+
+        diagram.write(file_name="link.drawio")
+        assert link.is_symlink()
+        assert ET.parse(target).find("diagram").get("name") == "Updated"

@@ -2,12 +2,37 @@ from typing import List, Optional, Any, Union, Dict
 from .xml_base import XMLBase
 from datetime import datetime
 from .utils import logger
-from os import W_OK, access, makedirs, path
+from errno import ELOOP, EISDIR, ENOTDIR
+from os import W_OK, access, makedirs, path, readlink, strerror
 from pathlib import Path
 from shutil import copymode
 from sys import version_info
 from tempfile import TemporaryDirectory
 from .page import Page
+
+
+def _resolve_write_target(destination: str) -> Path:
+    """Resolve a regular-file write target without collapsing missing parents."""
+    current = destination
+    for _ in range(40):
+        parent_str, leaf = path.split(current)
+        if leaf in ("", ".", ".."):
+            raise IsADirectoryError(EISDIR, strerror(EISDIR), destination)
+        parent_path = Path(parent_str or ".").resolve(strict=True)
+        if not parent_path.is_dir():
+            raise NotADirectoryError(ENOTDIR, strerror(ENOTDIR), destination)
+        candidate = parent_path / leaf
+        if not candidate.is_symlink():
+            if candidate.is_dir():
+                raise IsADirectoryError(EISDIR, strerror(EISDIR), destination)
+            return candidate
+        link_target = readlink(candidate)
+        current = (
+            link_target
+            if path.isabs(link_target)
+            else path.join(str(parent_path), link_target)
+        )
+    raise OSError(ELOOP, strerror(ELOOP), destination)
 
 
 class File(XMLBase):
@@ -148,14 +173,19 @@ class File(XMLBase):
         overwrite: bool = kwargs.get("overwrite", True)
         makedirs(self.file_path, exist_ok=True)
         destination = path.join(self.file_path, self.file_name)
-        # Keep exclusive creation and writes to devices such as os.devnull
-        # on the original open() path. Only replace regular files.
-        if not overwrite or (path.exists(destination) and not path.isfile(destination)):
+        _, leaf = path.split(destination)
+        # Keep exclusive creation, directory-like paths, and writes to devices
+        # such as os.devnull on the original open() path. Only replace regular files.
+        if (
+            not overwrite
+            or leaf in ("", ".", "..")
+            or (path.exists(destination) and not path.isfile(destination))
+        ):
             with open(destination, "w" if overwrite else "x", encoding="utf-8") as f:
                 f.write(self.xml)
         else:
-            # Follow symlinks as open() does and stage on the same filesystem.
-            target = Path(destination).resolve()
+            # Follow symlinks as open() does without collapsing missing parents.
+            target = _resolve_write_target(destination)
             if target.exists() and not access(target, W_OK):
                 raise PermissionError(f"Cannot overwrite read-only file: {target}")
             with TemporaryDirectory(dir=target.parent) as directory:
