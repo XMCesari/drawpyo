@@ -3,9 +3,10 @@ from .xml_base import XMLBase
 from datetime import datetime
 from .utils import logger
 from errno import ELOOP, EISDIR, ENOTDIR
-from os import W_OK, access, makedirs, path, readlink, strerror
+from os import W_OK, access, makedirs, path, readlink, stat, strerror
 from pathlib import Path
 from shutil import copymode
+from stat import S_ISDIR
 from sys import version_info
 from tempfile import TemporaryDirectory
 from .page import Page
@@ -18,9 +19,10 @@ def _resolve_write_target(destination: str) -> Path:
         parent_str, leaf = path.split(current)
         if leaf in ("", ".", ".."):
             raise IsADirectoryError(EISDIR, strerror(EISDIR), destination)
-        parent_path = Path(parent_str or ".").resolve(strict=True)
-        if not parent_path.is_dir():
+        parent = parent_str or "."
+        if not S_ISDIR(stat(parent).st_mode):
             raise NotADirectoryError(ENOTDIR, strerror(ENOTDIR), destination)
+        parent_path = Path(parent).resolve(strict=True)
         candidate = parent_path / leaf
         if not candidate.is_symlink():
             if candidate.is_dir():
