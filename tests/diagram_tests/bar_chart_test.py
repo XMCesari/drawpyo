@@ -144,6 +144,24 @@ class TestBarChartUpdateData:
         with pytest.raises(TypeError, match="must be numeric"):
             chart.update_data({"X": "invalid"})
 
+    def test_rejected_negative_update_keeps_old_data(self):
+        """A failed update must not leave rejected data behind (#183)."""
+        chart = BarChart({"A": 10, "B": 20})
+        page = Page()
+        chart.add_to_page(page)
+        original_xml = page.xml
+
+        with pytest.raises(
+            ValueError, match="Negative values are not currently supported"
+        ):
+            chart.update_data({"bad": -1})
+
+        assert chart.data == {"A": 10, "B": 20}
+        assert page.xml == original_xml
+        # A later unrelated valid update still succeeds.
+        chart.update_colors(["#ff0000"])
+        assert chart._bar_colors == ["#ff0000", "#ff0000"]
+
     def test_update_data_adjusts_colors(self):
         """Test that colors are adjusted when data length changes."""
         chart = BarChart({"A": 10, "B": 20}, bar_colors=["#ff0000", "#00ff00"])
