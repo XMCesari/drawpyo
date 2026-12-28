@@ -55,21 +55,7 @@ class BarChart:
             rounded (bool): Whether bars have rounded corners. Default: False
         """
         # Validate data
-        if not isinstance(data, dict):
-            raise TypeError("Data must be a dict.")
-        if not data:
-            raise ValueError("Data cannot be empty.")
-
-        invalid_keys = [key for key in data if not isinstance(key, str)]
-        if invalid_keys:
-            raise TypeError(f"All keys must be strings. Invalid: {invalid_keys}")
-
-        invalid_values = [
-            key for key, value in data.items() if not isinstance(value, (int, float))
-        ]
-        if invalid_values:
-            raise TypeError(f"Values must be numeric. Invalid: {invalid_values}")
-
+        self._validate_data(data)
         self._data: dict[str, Union[int, float]] = data.copy()
 
         # Position and dimensions
@@ -156,8 +142,9 @@ class BarChart:
     # Public methods
     # ------------------------------------------------------------------
 
-    def update_data(self, data: dict[str, Union[float, int]]) -> None:
-        # Validate data
+    @staticmethod
+    def _validate_data(data: dict[str, Union[float, int]]) -> None:
+        """Reject invalid data before any chart state is mutated."""
         if not isinstance(data, dict):
             raise TypeError("Data must be a dict.")
         if not data:
@@ -173,16 +160,38 @@ class BarChart:
         if invalid_values:
             raise TypeError(f"Values must be numeric. Invalid: {invalid_values}")
 
+        if any(value < 0 for value in data.values()):
+            raise ValueError("Negative values are not currently supported")
+
+    def update_data(self, data: dict[str, Union[float, int]]) -> None:
+        # Validate the full incoming data before mutating, so a rejected
+        # update leaves the rendered chart (and later updates) untouched.
+        self._validate_data(data)
+
+        old_data = self._data
+        old_bar_colors = self._bar_colors
         self._data = data.copy()
         self._bar_colors = self._normalize_colors(self._original_bar_colors, len(data))
-        self._rebuild()
+        try:
+            self._rebuild()
+        except Exception:
+            self._data = old_data
+            self._bar_colors = old_bar_colors
+            raise
 
     def update_colors(
         self, bar_colors: list[Union[str, StandardColor, ColorScheme]]
     ) -> None:
+        old_original_bar_colors = self._original_bar_colors
+        old_bar_colors = self._bar_colors
         self._original_bar_colors = bar_colors
         self._bar_colors = self._normalize_colors(bar_colors, len(self._data))
-        self._rebuild()
+        try:
+            self._rebuild()
+        except Exception:
+            self._original_bar_colors = old_original_bar_colors
+            self._bar_colors = old_bar_colors
+            raise
 
     def move(self, new_position: tuple[int, int]) -> None:
         if not isinstance(new_position, (tuple, list)) or len(new_position) != 2:
