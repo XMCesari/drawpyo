@@ -10,6 +10,7 @@ from .pie_chart import PieChart
 from .legend import Legend
 from .binary_tree import BinaryNodeObject, BinaryTreeDiagram
 from .flowchart import FlowChart, FlowChartNode, Start, Process, Decision, End
+from .graph_diagram import GraphDiagram
 
 __all__ = [
     NodeObject,
@@ -30,4 +31,5 @@ __all__ = [
     Process,
     Decision,
     End,
+    GraphDiagram,
 ]
