@@ -273,19 +273,27 @@ class BarChart:
 
     def _rebuild(self) -> None:
         old_objects = self._group.objects.copy()
-        # Snapshot every attached page before syncing: syncing replaces
-        # objects page by page, so a failure on a later page must not leave
-        # earlier pages pointing at objects the group no longer holds.
-        page_snapshots = [
-            (
-                page,
-                page.objects.copy() if isinstance(page.objects, list) else page.objects,
-            )
-            for page in self._pages
-        ]
+        page_snapshots: list[tuple[Page, object]] = []
         self._group.objects.clear()
         try:
             self._build_chart()
+            # Snapshot every attached page only once building has succeeded
+            # and before syncing: syncing replaces objects page by page, so
+            # a failure on a later page must not leave earlier pages
+            # pointing at objects the group no longer holds. Snapshotting
+            # any earlier would also roll back unrelated changes made to
+            # the page while building (e.g. by a label formatter).
+            page_snapshots = [
+                (
+                    page,
+                    (
+                        page.objects.copy()
+                        if isinstance(page.objects, list)
+                        else page.objects
+                    ),
+                )
+                for page in self._pages
+            ]
             self._sync_pages(old_objects)
         except Exception:
             # Transactional: restore the group and every attached page so the
