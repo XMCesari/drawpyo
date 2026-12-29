@@ -295,6 +295,27 @@ class TestPieChartTextFormatting:
         assert chart._title_text_format.fontSize == 24
         assert chart._label_text_format.fontSize == 10
 
+    def test_label_text_format_applied_to_slice_labels(self):
+        """Test that label_text_format reaches every slice label."""
+        label_fmt = TextFormat(fontSize=30, fontColor="#ff0000")
+        chart = PieChart({"A": 1, "B": 3}, label_text_format=label_fmt)
+
+        labels = [obj for obj in chart.group.objects if obj.value]
+
+        assert len(labels) == 2
+        for label in labels:
+            assert label.text_format.fontSize == 30
+            assert label.text_format.fontColor == "#ff0000"
+
+    def test_slice_labels_take_font_color_from_color_scheme(self):
+        """Test that each label keeps the font color of its own scheme."""
+        schemes = [ColorScheme(font_color="#111111"), ColorScheme(font_color="#222222")]
+        chart = PieChart({"A": 1, "B": 3}, slice_colors=schemes)
+
+        labels = [obj for obj in chart.group.objects if obj.value]
+
+        assert [obj.text_format.fontColor for obj in labels] == ["#111111", "#222222"]
+
     def test_default_label_formatter(self):
         """Test default label formatter output."""
         chart = PieChart({"A": 10, "B": 20})

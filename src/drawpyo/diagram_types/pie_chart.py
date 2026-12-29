@@ -252,6 +252,7 @@ class PieChart:
                 ),
                 fillColor="none",
                 strokeColor="none",
+                text_format=deepcopy(self._label_text_format),
             )
             self._group.add_object(slice_label)
 
