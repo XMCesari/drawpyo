@@ -61,7 +61,7 @@ class PieChart:
             kwargs.get("title_text_format", TextFormat())
         )
         self._label_text_format: TextFormat = deepcopy(
-            kwargs.get("label_text_format", TextFormat())
+            kwargs.get("label_text_format") or TextFormat()
         )
 
         # Title

@@ -307,6 +307,17 @@ class TestPieChartTextFormatting:
             assert label.text_format.fontSize == 30
             assert label.text_format.fontColor == "#ff0000"
 
+    def test_label_text_format_none_uses_default(self):
+        """Test that None gives the same labels as leaving the option out."""
+        data = {"A": 1, "B": 3}
+        chart = PieChart(data, label_text_format=None)
+        default = PieChart(data)
+
+        labels = [obj for obj in chart.group.objects if obj.value]
+        expected = [obj for obj in default.group.objects if obj.value]
+
+        assert [obj.style for obj in labels] == [obj.style for obj in expected]
+
     def test_slice_labels_take_font_color_from_color_scheme(self):
         """Test that each label keeps the font color of its own scheme."""
         schemes = [ColorScheme(font_color="#111111"), ColorScheme(font_color="#222222")]
