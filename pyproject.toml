@@ -28,6 +28,7 @@ dev = ["pytest >= 7.0"]
 
 [tool.pytest.ini_options]
 addopts = ["--import-mode=importlib"]
+testpaths = ["tests"]
 
 [tool.black]
 target-version = ["py310"]
