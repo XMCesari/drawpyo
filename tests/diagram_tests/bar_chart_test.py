@@ -868,3 +868,46 @@ class TestBarChartRejectedUpdates:
         assert {"A", "B", "Sales", "Unrelated"} <= values
         assert "bad" not in values
         assert unrelated in page.objects
+
+    def test_formatter_failure_does_not_roll_back_unrelated_chart(self):
+        # A formatter runs while the chart is being rebuilt. If it updates
+        # another chart on the same page and then raises, rolling this
+        # chart back must not undo the other chart's successful update.
+        other = BarChart({"before": 1})
+        updated = {"done": False}
+
+        def format_label(key, value):
+            if key == "bad" and not updated["done"]:
+                updated["done"] = True
+                other.update_data({"after": 2, "extra": 3})
+                raise RuntimeError("Label failed")
+            return key
+
+        chart = BarChart({"old": 1}, base_label_formatter=format_label)
+        page = Page()
+        chart.add_to_page(page)
+        other.add_to_page(page)
+        old_objects = chart.group.objects.copy()
+        other_old_objects = other.group.objects.copy()
+
+        with pytest.raises(RuntimeError, match="Label failed"):
+            chart.update_data({"bad": 2})
+
+        # This chart keeps its previous state...
+        assert chart.data == {"old": 1}
+        assert chart.group.objects == old_objects
+        assert all(obj in page.objects for obj in old_objects)
+        # ...while the unrelated chart's update stays in effect.
+        assert other.data == {"after": 2, "extra": 3}
+        assert all(obj in page.objects for obj in other.group.objects)
+        assert all(obj not in page.objects for obj in other_old_objects)
+        values = self.assert_xml_matches_page(page)
+        assert {"old", "after", "extra"} <= values
+        assert "before" not in values
+        assert "bad" not in values
+
+        # And this chart can still be updated afterwards.
+        chart.update_data({"new": 3})
+        assert all(obj in page.objects for obj in chart.group.objects)
+        assert all(obj in page.objects for obj in other.group.objects)
+        assert {"new", "after", "extra"} <= self.assert_xml_matches_page(page)
