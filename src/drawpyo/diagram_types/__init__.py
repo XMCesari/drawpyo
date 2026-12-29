@@ -7,6 +7,7 @@ from .dependency_diagram import (
 )
 from .bar_chart import BarChart
 from .pie_chart import PieChart
+from .pyramid_chart import PyramidChart
 from .legend import Legend
 from .binary_tree import BinaryNodeObject, BinaryTreeDiagram
 from .flowchart import FlowChart, FlowChartNode, Start, Process, Decision, End
@@ -21,6 +22,7 @@ __all__ = [
     DependencyDiagram,
     BarChart,
     PieChart,
+    PyramidChart,
     Legend,
     BinaryNodeObject,
     BinaryTreeDiagram,

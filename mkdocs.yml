@@ -42,6 +42,7 @@ nav:
       - Python Dependency Diagrams: diagram_types/dependency_diagrams.md
       - Bar Charts: diagram_types/bar_charts.md
       - Pie Charts: diagram_types/pie_charts.md
+      - Pyramid Charts: diagram_types/pyramid_charts.md
       - Legends: diagram_types/legends.md
   - API:
       - Architecture: api/architecture.md
@@ -65,4 +66,5 @@ nav:
           - Python Dependency Diagram: api/dependency_diagram/dependencydiagram.md
           - Bar Chart: api/bar_chart/barchart.md
           - Pie Chart: api/pie_chart/piechart.md
+          - Pyramid Chart: api/pyramid_chart/pyramidchart.md
           - Legend: api/legend/legend.md
