@@ -293,7 +293,9 @@ class TestFileWrite:
         diagram = drawpyo.File(file_path=tmp_path, file_name=target.name)
         drawpyo.Page(file=diagram)
 
-        expected_exc = (IsADirectoryError, NotADirectoryError) if os.name == "posix" else OSError
+        expected_exc = (
+            (IsADirectoryError, NotADirectoryError) if os.name == "posix" else OSError
+        )
         with pytest.raises(expected_exc):
             diagram.write(file_name="saved.drawio/")
 
