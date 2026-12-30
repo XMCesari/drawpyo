@@ -227,146 +227,136 @@ class BinaryTreeDiagram(TreeDiagram):
         # Checks if the provided dict data is valid for a binary tree construction
         validate(data, is_root=True)
 
-        # -------------------------
-        # Helpers
-        # -------------------------
-
+        shared_file = kwargs.get("file")
         diagram = cls(**kwargs)
+        try:
+            TYPE_INDEX = {"category": 0, "list_item": 1, "leaf": 2}
 
-        def choose_color(
-            value: str, node_type: str, depth: int, side: Optional[object] = None
-        ):
-            if not colors:
-                return None
-
-            n = len(colors)
-
-            if coloring == "depth":
-                idx = depth % n
-            elif coloring == "hash":
-                h = int(hashlib.md5(value.encode()).hexdigest(), 16)
-                idx = h % n
-            elif coloring == "directional":
-                # side can be 'left'/'right' or a boolean where True==left
-                if n < 2:
-                    raise ValueError(
-                        "colors list must be of length at least 2 for directional coloring"
-                    )
-
-                if side is None:
+            def choose_color(
+                value: str, node_type: str, depth: int, side: Optional[object] = None
+            ):
+                if not colors:
                     return None
 
-                if isinstance(side, bool):
-                    is_left = side
-                else:
-                    is_left = str(side).lower() == "left"
+                n = len(colors)
 
-                idx = (0 if is_left else 1) % n
+                if coloring == "depth":
+                    idx = depth % n
+                elif coloring == "hash":
+                    h = int(hashlib.md5(value.encode()).hexdigest(), 16)
+                    idx = h % n
+                elif coloring == "directional":
+                    if n < 2:
+                        raise ValueError(
+                            "colors list must be of length at least 2 for directional coloring"
+                        )
 
-            else:  # type
-                idx = TYPE_INDEX[node_type] % n
+                    if side is None:
+                        return None
 
-            return colors[idx]
+                    if isinstance(side, bool):
+                        is_left = side
+                    else:
+                        is_left = str(side).lower() == "left"
 
-        def create_node(value: str, parent, color):
-            if color is None:
-                return BinaryNodeObject(tree=diagram, value=value, tree_parent=parent)
+                    idx = (0 if is_left else 1) % n
 
-            if isinstance(color, drawpyo.ColorScheme):
-                return BinaryNodeObject(
-                    tree=diagram, value=value, tree_parent=parent, color_scheme=color
-                )
+                else:  # type
+                    idx = TYPE_INDEX[node_type] % n
 
-            return BinaryNodeObject(
-                tree=diagram, value=value, tree_parent=parent, fillColor=color
-            )
+                return colors[idx]
 
-        # -------------------------
-        # Build
-        # -------------------------
+            def create_node(value: str, parent, color):
+                if color is None:
+                    return BinaryNodeObject(tree=diagram, value=value, tree_parent=parent)
 
-        def build(parent: BinaryNodeObject, item: Any, depth: int):
-            if item is None:
-                return
-
-            # Leaf
-            if isinstance(item, (str, int, float)):
-                value = str(item)
-                # leaf nodes in this branch are always attached as left
-                node = create_node(
-                    value,
-                    parent,
-                    choose_color(value, "leaf", depth, side="left"),
-                )
-                diagram.add_left(parent, node)
-                return
-
-            # Dict (named children)
-            if isinstance(item, dict):
-                for index, (node, children) in enumerate(item.items()):
-                    name = str(node)
-                    side = "left" if index == 0 else "right"
-                    node = create_node(
-                        name,
-                        parent,
-                        choose_color(name, "category", depth, side=side),
+                if isinstance(color, drawpyo.ColorScheme):
+                    return BinaryNodeObject(
+                        tree=diagram, value=value, tree_parent=parent, color_scheme=color
                     )
+
+                return BinaryNodeObject(
+                    tree=diagram, value=value, tree_parent=parent, fillColor=color
+                )
+
+            def build(parent: BinaryNodeObject, item: Any, depth: int):
+                if item is None:
+                    return
+
+                if isinstance(item, (str, int, float)):
+                    value = str(item)
+                    node = create_node(
+                        value,
+                        parent,
+                        choose_color(value, "leaf", depth, side="left"),
+                    )
+                    diagram.add_left(parent, node)
+                    return
+
+                if isinstance(item, dict):
+                    for index, (node, children) in enumerate(item.items()):
+                        name = str(node)
+                        side = "left" if index == 0 else "right"
+                        node = create_node(
+                            name,
+                            parent,
+                            choose_color(name, "category", depth, side=side),
+                        )
+
+                        if index == 0:
+                            diagram.add_left(parent, node)
+                        else:
+                            diagram.add_right(parent, node)
+
+                        build(node, children, depth + 1)
+                    return
+
+                for index, elem in enumerate(item):
+                    if elem is None:
+                        continue
+
+                    if isinstance(elem, (str, int, float)):
+                        name = str(elem)
+                        side = "left" if index == 0 else "right"
+                        node = create_node(
+                            name,
+                            parent,
+                            choose_color(name, "leaf", depth + 1, side=side),
+                        )
+
+                    elif isinstance(elem, dict) and len(elem) == 1:
+                        node, children = next(iter(elem.items()))
+                        name = str(node)
+                        side = "left" if index == 0 else "right"
+                        node = create_node(
+                            name,
+                            parent,
+                            choose_color(name, "category", depth + 1, side=side),
+                        )
+                        build(node, children, depth + 1)
+                    else:
+                        raise TypeError(
+                            "List elements must be primitive or single-key dict"
+                        )
 
                     if index == 0:
                         diagram.add_left(parent, node)
                     else:
                         diagram.add_right(parent, node)
 
-                    build(node, children, depth + 1)
-                return
+            root_key, root_value = next(iter(data.items()))
+            root_name = str(root_key)
 
-            # List / Tuple (positional children)
-            for index, elem in enumerate(item):
-                if elem is None:
-                    continue
+            root = create_node(
+                root_name,
+                None,
+                choose_color(root_name, "category", 0, None),
+            )
 
-                if isinstance(elem, (str, int, float)):
-                    name = str(elem)
-                    side = "left" if index == 0 else "right"
-                    node = create_node(
-                        name,
-                        parent,
-                        choose_color(name, "leaf", depth + 1, side=side),
-                    )
-
-                elif isinstance(elem, dict) and len(elem) == 1:
-                    node, children = next(iter(elem.items()))
-                    name = str(node)
-                    side = "left" if index == 0 else "right"
-                    node = create_node(
-                        name,
-                        parent,
-                        choose_color(name, "category", depth + 1, side=side),
-                    )
-                    build(node, children, depth + 1)
-                else:
-                    raise TypeError(
-                        "List elements must be primitive or single-key dict"
-                    )
-
-                if index == 0:
-                    diagram.add_left(parent, node)
-                else:
-                    diagram.add_right(parent, node)
-
-        # -------------------------
-        # Root
-        # -------------------------
-
-        root_key, root_value = next(iter(data.items()))
-        root_name = str(root_key)
-
-        root = create_node(
-            root_name,
-            None,
-            choose_color(root_name, "category", 0, None),
-        )
-
-        build(root, root_value, depth=1)
-        diagram.auto_layout()
-        return diagram
+            build(root, root_value, depth=1)
+            diagram.auto_layout()
+            return diagram
+        except Exception:
+            if shared_file is not None and diagram.page in shared_file.pages:
+                shared_file.remove_page(diagram.page)
+            raise
