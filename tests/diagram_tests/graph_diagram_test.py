@@ -4,8 +4,9 @@ from xml.etree import ElementTree
 import pytest
 
 from drawpyo import Page
-from drawpyo.diagram import Object
+from drawpyo.diagram import Object, Table
 from drawpyo.diagram_types import GraphDiagram
+from drawpyo.drawio_import.raw import RawMxCell
 
 
 def test_write_preserves_objects_and_manual_layout(tmp_path):
@@ -89,3 +90,65 @@ def test_invalid_input_does_not_partially_attach_nodes():
         GraphDiagram.from_adjacency_list({a: [Object(id=a.id)]})
     assert a.page is None
     assert b.page is page
+
+
+def assert_rejected_without_changes(target, match, *related):
+    source = Object(id="source", position=(10, 20))
+    objects = (source, target, *related)
+
+    def snapshot():
+        return [(obj.page, obj.parent, obj.xml, tuple(obj.children)) for obj in objects]
+
+    before = snapshot()
+    with pytest.raises(ValueError, match=match):
+        GraphDiagram.from_adjacency_list({source: [target]})
+    assert snapshot() == before
+
+
+def test_rejects_parented_target_without_changing_existing_page():
+    page = Page()
+    parent = Object(page=page)
+    child = Object(parent=parent)
+    before = page.xml
+    assert_rejected_without_changes(child, "unattached", parent)
+    assert page.xml == before
+
+
+@pytest.mark.parametrize("node_id", [None, "", "  ", 0, "1", "source"])
+def test_rejects_invalid_node_id(node_id):
+    assert_rejected_without_changes(Object(id=node_id), "ID")
+
+
+@pytest.mark.parametrize("wrapper", ["object_attributes", "user_object_attributes"])
+@pytest.mark.parametrize("override", ["source", "other", "", "0", "1"])
+def test_rejects_wrapper_id_that_breaks_edge_references(wrapper, override):
+    target = Object(id="target", **{wrapper: {"id": override}})
+    assert_rejected_without_changes(target, "ID")
+
+
+def test_wrapped_nodes_keep_matching_edge_references():
+    a = Object(id=42, object_attributes={"id": "42"})
+    b = Object(id="b", user_object_attributes={"label": "B"})
+    graph = GraphDiagram.from_adjacency_list({a: [b]})
+    root = ElementTree.fromstring(graph.page.xml)
+    edge = root.find(".//mxCell[@edge='1']")
+    assert edge.get("source") == root.find(".//object").get("id") == "42"
+    assert edge.get("target") == root.find(".//UserObject").get("id") == "b"
+
+
+def test_rejects_table_without_moving_its_cells():
+    table = Table(rows=[["A"]])
+    row = table.children[0]
+    page = Page()
+    cell = row.children[0]
+    cell.page = page
+    before = page.xml
+    assert_rejected_without_changes(table, "single-cell", row, cell)
+    assert page.xml == before
+
+
+def test_rejects_compound_library_object_without_attaching_parts():
+    cells = [RawMxCell(id="a", is_vertex=True), RawMxCell(id="b", is_vertex=True)]
+    library = {"icon": {"width": 80, "height": 80, "cells": cells}}
+    icon = Object.create_from_library(library, "icon")
+    assert_rejected_without_changes(icon, "single-cell", *icon.children)
