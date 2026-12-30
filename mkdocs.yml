@@ -39,6 +39,7 @@ nav:
       - Binary Tree Diagrams: diagram_types/binary_tree_diagrams.md
       - Class Diagrams: diagram_types/class_diagrams.md
       - Flowcharts: diagram_types/flowcharts.md
+      - Graphs from Adjacency Lists: diagram_types/graph_diagrams.md
       - Python Dependency Diagrams: diagram_types/dependency_diagrams.md
       - Bar Charts: diagram_types/bar_charts.md
       - Pie Charts: diagram_types/pie_charts.md
