@@ -66,8 +66,12 @@ class GraphDiagram:
                 or node.xml_parent is not None
             ):
                 raise ValueError("Graph nodes must be unattached objects")
-            # Assigning a page to these objects also attaches unvalidated cells.
-            if isinstance(node, Table) or getattr(node, "_library_parts", None):
+            # A compound node can attach extra cells or leave its children behind.
+            if (
+                isinstance(node, Table)
+                or node.children
+                or getattr(node, "_library_parts", None)
+            ):
                 raise ValueError("Graph nodes must be single-cell objects")
 
             node_id = str(node.id)

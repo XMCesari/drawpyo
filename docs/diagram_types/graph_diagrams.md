@@ -23,8 +23,11 @@ graph.write()
 ```
 
 The graph accepts unattached, single-cell objects. A node cannot already
-belong to a page or parent. Tables and multi-cell library icons are not
-supported. Use unique, non-empty IDs other than `0` and `1`. If you set an
+belong to a page or parent. Tables, multi-cell library icons and objects
+with children are not supported. For example, a `List` can be a node only
+when it has no items.
+
+Use unique, non-empty IDs other than `0` and `1`. If you set an
 ID in `object_attributes` or `user_object_attributes`, it must match the
 node ID so edges can reference the exported cell.
 

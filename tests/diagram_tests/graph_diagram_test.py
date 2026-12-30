@@ -4,7 +4,7 @@ from xml.etree import ElementTree
 import pytest
 
 from drawpyo import Page
-from drawpyo.diagram import Object, Table
+from drawpyo.diagram import List, Object, Table
 from drawpyo.diagram_types import GraphDiagram
 from drawpyo.drawio_import.raw import RawMxCell
 
@@ -134,6 +134,25 @@ def test_wrapped_nodes_keep_matching_edge_references():
     edge = root.find(".//mxCell[@edge='1']")
     assert edge.get("source") == root.find(".//object").get("id") == "42"
     assert edge.get("target") == root.find(".//UserObject").get("id") == "b"
+
+
+def test_rejects_populated_list_without_detaching_items():
+    node = List(list_items=["First", "Second"])
+    assert_rejected_without_changes(node, "single-cell", *node.children)
+
+
+def test_rejects_object_with_children():
+    parent = Object()
+    child = Object(parent=parent)
+    assert_rejected_without_changes(parent, "single-cell", child)
+
+
+def test_empty_list_is_a_single_cell():
+    node = List()
+    graph = GraphDiagram.from_adjacency_list({node: []})
+    root = ElementTree.fromstring(graph.page.xml)
+    (vertex,) = root.findall(".//mxCell[@vertex='1']")
+    assert vertex.get("id") == str(node.id)
 
 
 def test_rejects_table_without_moving_its_cells():
