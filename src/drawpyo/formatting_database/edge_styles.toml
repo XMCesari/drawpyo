@@ -94,6 +94,9 @@ title = "Default Draw.pyo Edges"
 	[line_ends.blockThin]
 	fillable = true
 
+	[line_ends.box]
+	fillable = true
+
 	[line_ends.async]
 	fillable = true
 

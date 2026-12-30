@@ -218,6 +218,27 @@ icon = drawpyo.diagram.object_from_library(
 )
 ```
 
+### Multi-cell icons
+
+An mxlibrary item can contain several shapes, labels, and connectors.
+`object_from_library()` returns one object you can move or connect to.
+Each insertion creates a separate set of cells, so an internal connector
+always points to shapes in the same copy.
+
+```python
+first = drawpyo.diagram.object_from_library(
+    shapes, "Icon-Name", page=page, position=(50, 50)
+)
+second = drawpyo.diagram.Object.create_from_library(shapes, "Icon-Name")
+second.position = (250, 50)
+second.page = page  # Adds the nested shapes and connectors as well.
+```
+
+The returned object uses the item's top-level shape when possible.
+Drawpyo adds a group when several shapes share the top level or when
+the top-level shape has an offset inside the icon. Width and height
+overrides change the outer bounds. Inner cells keep their original sizes.
+
 ### Finding Shape Names
 
 To find the available shape names in an mxlibrary:

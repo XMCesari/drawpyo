@@ -354,6 +354,8 @@ class Geometry(DiagramBase):
         self.xml_class: str = "mxGeometry"
 
         self.parent_object: Optional[Any] = kwargs.get("parent_object", None)
+        self.relative: bool = kwargs.get("relative", False)
+        self.named_points: List[DiagramBase] = []
         self._x: Union[int, float] = kwargs.get("x", 0)
         self._y: Union[int, float] = kwargs.get("y", 0)
         self.width: Union[int, float] = kwargs.get("width", 120)
@@ -383,8 +385,16 @@ class Geometry(DiagramBase):
             "y": self.y,
             "width": self.width,
             "height": self.height,
+            "relative": 1 if self.relative else None,
             "as": self.as_attribute,
         }
+
+    @property
+    def xml(self) -> str:
+        if not self.named_points:
+            return super().xml
+        points = [point.xml for point in self.named_points]
+        return "\n".join([self.xml_open_tag, *points, self.xml_close_tag])
 
     # Size property
     @property

@@ -107,8 +107,10 @@ By default, when an edge crosses another edge they'll just be rendered as a cros
 
 | Parameter   | Effect                                                               |
 | ----------- | -------------------------------------------------------------------- |
-| `jumpStyle` | The style of the line jump. Can be 'arc', 'gap', 'sharp', or 'line'. |
+| `jumpStyle` | The style of the line jump. Can be 'arc', 'gap', 'sharp', 'line', or 'none'. |
 | `jumpSize`  | The size of the rendered line jumps in points.                       |
+
+Use `jumpStyle="none"` to explicitly disable jumps. Leaving `jumpStyle` unset omits it from the saved style.
 
 The different rendered jump styles are:
 
@@ -168,6 +170,8 @@ The `pattern` parameter controls how the line stroke is rendered. Options are:
 The `line_end_target` and `line_end_source` parameter sets whatever is rendered where the edge meets the objects. There are secondary boolean parameters for the fill of the ends (`endFill_target` and `endFill_source`) but not all ends can be filled.
 
 The line end size can also be adjusted with `endSize` and `startSize` parameters, both set in points.
+
+For a square marker, set `line_end_source` or `line_end_target` to `"box"`. The marker supports both filled and unfilled ends.
 
 | Parameter      | Rendered Unfilled                                                         | Rendered Filled                                                                       |
 | -------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |

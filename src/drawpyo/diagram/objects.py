@@ -40,6 +40,11 @@ def import_shape_library(library_path: str, name: str) -> None:
     base_libraries[name] = data
 
 
+def _without_metadata(obj_dict: Dict[str, Any]) -> Dict[str, Any]:
+    """Drop library metadata (``cells``) so it is not serialized as a style attribute."""
+    return {k: v for k, v in obj_dict.items() if k != "cells"}
+
+
 def object_from_library(
     library: Union[str, Dict[str, Any]], obj_name: str, **kwargs: Any
 ) -> "Object":
@@ -54,10 +59,7 @@ def object_from_library(
     Returns:
         Object: An object with the style from the library
     """
-    new_obj: Object = Object(**kwargs)
-    new_obj.format_as_library_object(library, obj_name)
-    new_obj.apply_attribute_dict(kwargs)
-    return new_obj
+    return Object.create_from_library(library, obj_name, **kwargs)
 
 
 ###########################################################
@@ -118,6 +120,7 @@ class Object(DiagramBase):
             "whiteSpace",
             "rounded",
             "fillColor",
+            "gradientColor",
             "strokeColor",
             "glass",
             "shadow",
@@ -126,6 +129,7 @@ class Object(DiagramBase):
             "opacity",
             "dashed",
             "dashPattern",
+            "aspect",
         ]
 
         self.geometry: Geometry = Geometry(parent_object=self)
@@ -161,6 +165,7 @@ class Object(DiagramBase):
         self.width: int = kwargs.get("width", 120)
         self.height: int = kwargs.get("height", 80)
         self.vertex: int = kwargs.get("vertex", 1)
+        self.connectable: Optional[str] = kwargs.get("connectable")
 
         # TODO enumerate to fixed
         self.aspect = kwargs.get("aspect", None)
@@ -178,6 +183,14 @@ class Object(DiagramBase):
         self.fillColor: Optional[Union[str, StandardColor]] = kwargs.get(
             "fillColor"
         ) or (self.color_scheme.fill_color if self.color_scheme else None)
+        # Draw.io uses gradientColor as the end color; expose the shorter
+        # ``gradient`` kwarg while retaining the native style attribute.
+        gradient = kwargs.get("gradient", kwargs.get("gradientColor"))
+        self.gradientColor: Optional[Union[str, StandardColor]] = (
+            ColorScheme(gradient_color=gradient).gradient_color
+            if gradient is not None
+            else (self.color_scheme.gradient_color if self.color_scheme else None)
+        )
         self.glass: Optional[bool] = kwargs.get("glass", None)
         self.shadow: Optional[bool] = kwargs.get("shadow", None)
         self.comic: Optional[bool] = kwargs.get("comic", None)
@@ -284,42 +297,37 @@ class Object(DiagramBase):
 
     @classmethod
     def create_from_library(
-        cls, library: Union[str, Dict[str, Any]], obj_name: str
+        cls, library: Union[str, Dict[str, Any]], obj_name: str, **kwargs: Any
     ) -> "Object":
-        """This function generates a Object from a library. The library can either be custom imported from a TOML or the name of one of the built-in Draw.io libraries.
+        """Create a library object, applying keyword overrides to the returned shape."""
+        entry = cls._library_entry(library, obj_name)
+        if len(entry.get("cells", [])) > 1:
+            from ..drawio_import.mxlibrary_parser import _instantiate_compound
 
-        Any keyword arguments that can be passed in to a Object creation can be passed into this function and it will format the base object. However, the styling in the library will overwrite that formatting.
+            return _instantiate_compound(entry, cls, **kwargs)
 
-        Args:
-            library (str or dict): The library containing the object
-            obj_name (str): The name of the object in the library to generate
-
-        Returns:
-            Object: An object with the style from the library
-        """
-        new_obj: Object = cls()
-        new_obj.format_as_library_object(library, obj_name)
+        new_obj = cls(**kwargs)
+        new_obj.apply_attribute_dict(_without_metadata(entry))
+        new_obj.apply_attribute_dict(kwargs)
         return new_obj
 
     def format_as_library_object(
         self, library: Union[str, Dict[str, Any]], obj_name: str
     ) -> None:
-        """This function applies the style from a library to an existing object. The library can either be custom imported from a TOML or the name of one of the built-in Draw.io libraries.
+        """Apply a library style to an existing object without inserting other cells."""
+        self.apply_attribute_dict(
+            _without_metadata(self._library_entry(library, obj_name))
+        )
 
-        Args:
-            library (str or dict): The library containing the object
-            obj_name (str): The name of the object in the library to generate
-
-        Raises:
-            ValueError: If the library or object name is invalid or not found.
-            KeyError: If required keys are missing from the object definition.
-        """
+    @staticmethod
+    def _library_entry(
+        library: Union[str, Dict[str, Any]], obj_name: str
+    ) -> Dict[str, Any]:
         if type(library) == str:
             if library in base_libraries:
                 library_dict: Dict[str, Any] = base_libraries[library]
                 if obj_name in library_dict:
-                    obj_dict: Dict[str, Any] = library_dict[obj_name]
-                    self.apply_attribute_dict(obj_dict)
+                    return library_dict[obj_name]
                 else:
                     raise ValueError(
                         f"Object '{obj_name}' not found in library '{library}'. "
@@ -353,19 +361,23 @@ class Object(DiagramBase):
                     f"This may result in a shape without styling."
                 )
 
-            self.apply_attribute_dict(obj_dict)
+            return obj_dict
         else:
             raise ValueError(
                 f"Invalid library type: expected str or dict, got {type(library).__name__}"
             )
 
     @property
+    def _needs_user_object(self) -> bool:
+        return super()._needs_user_object and not (
+            self.object_attributes or self.user_object_attributes
+        )
+
+    @property
     def attributes(self) -> Dict[str, Any]:
         id_value = self.id
         value_value = self.value
-        if not (self.tag or self.tooltip) and (
-            self.object_attributes or self.user_object_attributes
-        ):
+        if self.object_attributes or self.user_object_attributes:
             id_value = None
             value_value = None
         return {
@@ -373,6 +385,7 @@ class Object(DiagramBase):
             "value": value_value,
             "style": self.style,
             "vertex": self.vertex,
+            "connectable": self.connectable,
             "parent": self.xml_parent_id,
         }
 
@@ -724,8 +737,6 @@ class Object(DiagramBase):
         tag: str = (
             self.xml_open_tag + "\n  " + self.geometry.xml + "\n" + self.xml_close_tag
         )
-        if self.tag or self.tooltip:
-            return tag
         wrapper_tag = None
         wrapper_attrs = None
         if self.user_object_attributes:
@@ -745,6 +756,10 @@ class Object(DiagramBase):
 
     def _wrapper_open_tag(self, tag: str, attrs: Dict[str, str]) -> str:
         attrs = {k: v for k, v in attrs.items() if v is not None}
+        if self.tag:
+            attrs["tags"] = self.tag
+        if self.tooltip:
+            attrs["tooltip"] = self.tooltip
         if "label" not in attrs and self.value is not None:
             attrs["label"] = self.value
         if "id" not in attrs:

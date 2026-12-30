@@ -62,6 +62,31 @@ print(f"Geometry: x={shape.geometry.x}, y={shape.geometry.y}, width={shape.geome
 
 ---
 
+## Reusing a diagram as a template
+
+Use `instantiate()` to put independent copies of an imported diagram on the same page or on different pages. Each offset starts from the template's coordinates. Moving a container moves its children with it, and the same offset applies to connector waypoints.
+
+```python
+from drawpyo import File, Page, load_diagram
+
+template = load_diagram("component.drawio")
+output = File(file_name="architecture.drawio")
+page = Page(file=output, name="Overview")
+
+left = template.instantiate(page)
+right = template.instantiate(page, offset=(400, 0))
+
+# If the template has a cell with ID "server", edit only the right copy.
+server = right.get_by_id("server")
+if server is not None:
+    server.value = "Backup server"
+output.write()
+```
+
+Each copy gets new cell IDs on its destination page. Use the original template ID with `get_by_id()` and read the returned object's `id` for its exported ID. If you want to attach the original objects directly, use `add_to()`. That method changes their page and applies any offset in place.
+
+---
+
 ## Working with Nested Objects
 
 Draw.io allows containers, swimlanes, and groups. Drawpyo preserves the hierarchy and applies **absolute positioning** recursively:

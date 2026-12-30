@@ -86,7 +86,7 @@ class Edge(DiagramBase):
             strokeColor (str): The color of the border of the edge ('none', 'default', or hex color code)
             strokeWidth (int): The width of the border of the the edge within range (1-999)
             fillColor (str): The color of the fill of the edge ('none', 'default', or hex color code)
-            jumpStyle (str): The line jump style ('arc', 'gap', 'sharp', 'line')
+            jumpStyle (str): The line jump style ('arc', 'gap', 'sharp', 'line', 'none')
             jumpSize (int): The size of the line jumps in points.
             opacity (int): The opacity of the edge (0-100)
         """
@@ -421,6 +421,10 @@ class Edge(DiagramBase):
         else:
             return None
 
+    @startFill.setter
+    def startFill(self, val: Optional[bool]) -> None:
+        self.endFill_source = bool(val)
+
     @property
     def endArrow(self) -> Optional[str]:
         """What graphic the edge should be rendered with at the target
@@ -445,6 +449,10 @@ class Edge(DiagramBase):
             return self.endFill_target
         else:
             return None
+
+    @endFill.setter
+    def endFill(self, val: Optional[bool]) -> None:
+        self.endFill_target = bool(val)
 
     # Base Line Style
 
@@ -546,7 +554,7 @@ class Edge(DiagramBase):
 
     @jumpStyle.setter
     def jumpStyle(self, value: Optional[str]) -> None:
-        if value in [None, "arc", "gap", "sharp", "line"]:
+        if value in [None, "arc", "gap", "sharp", "line", "none"]:
             self._jumpStyle = value
         else:
             raise ValueError(f"'{value}' is not a permitted jumpStyle value!")
@@ -653,6 +661,9 @@ class EdgeGeometry(DiagramBase):
 
         self.relative: int = kwargs.get("relative", 1)
         self.points: List[Point] = kwargs.get("points", [])
+        self.named_points: List[Point] = []
+        self.width = kwargs.get("width")
+        self.height = kwargs.get("height")
         self.as_attribute: str = kwargs.get("as_attribute", "geometry")
 
     def add_point(self, x: int, y: int) -> None:
@@ -670,21 +681,21 @@ class EdgeGeometry(DiagramBase):
             "x": self.x,
             "y": self.y,
             "relative": self.relative,
+            "width": self.width,
+            "height": self.height,
             "as": self.as_attribute,
         }
 
     @property
     def xml(self) -> str:
-        if len(self.points) == 0:
+        if not self.points and not self.named_points:
             return self.xml_open_tag[:-1] + " />"
-        else:
-            return (
-                self.xml_open_tag
-                + '\n<Array as="points">\n'
-                + "\n".join([pnt.xml for pnt in self.points])
-                + "\n</Array>\n"
-                + self.xml_close_tag
-            )
+        children = [point.xml for point in self.named_points]
+        if self.points:
+            children.append('<Array as="points">')
+            children.extend(point.xml for point in self.points)
+            children.append("</Array>")
+        return "\n".join([self.xml_open_tag, *children, self.xml_close_tag])
 
 
 class EdgeLabel(DiagramBase):
@@ -710,10 +721,11 @@ class Point(DiagramBase):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.xml_class: str = "mxPoint"
+        self.as_attribute = kwargs.get("as_attribute")
 
         self.x: int = kwargs.get("x", 0)
         self.y: int = kwargs.get("y", 0)
 
     @property
-    def attributes(self) -> Dict[str, int]:
-        return {"x": self.x, "y": self.y}
+    def attributes(self) -> Dict[str, Any]:
+        return {"x": self.x, "y": self.y, "as": self.as_attribute}

@@ -211,6 +211,55 @@ def test_mixed_pages_with_reused_ids_remain_independent_after_export(tmp_path):
     assert [d.get_by_id("shape").position for d in exported] == [(45, 90), (45, 90)]
 
 
+def test_instantiate_preserves_hierarchy_and_connections_on_export(tmp_path):
+    path = tmp_path / "template.drawio"
+    ET.ElementTree(_page_model("template")).write(path)
+    template = load_diagram(str(path))
+    template.get_by_id("edge").add_point(50, 60)
+    output = File(file_path=str(tmp_path), file_name="copies.drawio")
+    page = Page(file=output)
+    Object(page=page, id=2, value="existing")
+    Object(page=page, object_attributes={"id": "3", "label": "wrapped"})
+
+    first = template.instantiate(page, offset=(100, 10))
+    second = template.instantiate(page, offset=(200, -10))
+    assert template.get_by_id("shape").position == (45, 90)
+    assert template.get_by_id("shape").page is None
+    assert template.get_by_id("edge").geometry.points[0].x == 50
+    assert first.get_by_id("shape").position == (145, 100)
+    assert second.get_by_id("shape").position == (245, 80)
+
+    exported = load_diagram(output.write())
+    assert exported.element_count == 8
+    assert exported.get_by_id("2").value == "existing"
+    assert exported.get_by_id("3").object_attributes["label"] == "wrapped"
+    for instance, waypoint in [(first, (150, 70)), (second, (250, 50))]:
+        parent = exported.get_by_id(instance.get_by_id("shape").id)
+        child = exported.get_by_id(instance.get_by_id("child").id)
+        edge = exported.get_by_id(instance.get_by_id("edge").id)
+        assert child.parent is parent
+        assert child.position_rel_to_parent == (5, 10)
+        assert edge.source is parent and edge.target is child
+        point = edge.geometry.points[0]
+        assert (point.x, point.y) == waypoint
+
+
+def test_instantiate_long_chain(tmp_path):
+    model = ET.Element("mxGraphModel")
+    root = ET.SubElement(model, "root")
+    for i in range(200):
+        ET.SubElement(root, "mxCell", id=f"v{i}", vertex="1")
+        if i:
+            ET.SubElement(
+                root, "mxCell", id=f"e{i}", edge="1", source=f"v{i-1}", target=f"v{i}"
+            )
+    path = tmp_path / "chain.drawio"
+    ET.ElementTree(model).write(path)
+
+    instance = load_diagram(str(path)).instantiate(Page())
+    assert instance.get_by_id("e199").target is instance.get_by_id("v199")
+
+
 def test_multipage_load_requires_explicit_selection(tmp_path):
     source = ET.Element("mxfile")
     _add_page(source, "a", "First", "first")
@@ -274,3 +323,65 @@ def test_invalid_document_raises_value_error(tmp_path, xml):
 
     with pytest.raises(ValueError):
         load_diagram(str(path))
+
+
+@pytest.mark.parametrize(
+    "end_kwargs, expected",
+    [
+        (
+            {"line_end_target": "block", "endFill_target": True},
+            {"line_end_target": "block", "endFill_target": True},
+        ),
+        (
+            {"line_end_source": "block", "endFill_source": True},
+            {"line_end_source": "block", "endFill_source": True},
+        ),
+        (
+            {"line_end_target": "block", "endFill_target": False},
+            {"line_end_target": "block", "endFill_target": False},
+        ),
+    ],
+)
+def test_edge_arrow_fill_roundtrip(tmp_path, end_kwargs, expected):
+    """Edges with a fillable arrowhead can be written then loaded again."""
+    out = File(file_path=str(tmp_path), file_name="edge.drawio")
+    page = Page(file=out)
+    a = Object(page=page, value="a")
+    b = Object(page=page, value="b", position=(200, 0))
+    Edge(page=page, source=a, target=b, **end_kwargs)
+    out.write()
+
+    loaded = load_diagram(str(tmp_path / "edge.drawio"))
+    edges = list(loaded.edges)
+    assert len(edges) == 1
+    for name, value in expected.items():
+        assert getattr(edges[0], name) == value
+
+
+def test_box_markers_roundtrip(tmp_path):
+    out = File(file_path=str(tmp_path), file_name="boxes.drawio")
+    page = Page(file=out)
+    Edge(
+        page=page,
+        source=Object(page=page),
+        target=Object(page=page, position=(200, 0)),
+        line_end_source="box",
+        line_end_target="box",
+        endFill_source=False,
+        endFill_target=True,
+    )
+
+    edge = load_diagram(out.write()).edges[0]
+    assert edge.startArrow == edge.endArrow == "box"
+    assert edge.startFill is False
+    assert edge.endFill is True
+
+
+def test_import_disabled_line_jumps():
+    edge = Edge()
+    assert "jumpStyle=" not in edge.style
+    edge.apply_style_string("jumpStyle=none;")
+    assert edge.jumpStyle == "none"
+    assert "jumpStyle=none;" in edge.style
+    with pytest.raises(ValueError, match="jumpStyle"):
+        edge.apply_style_string("jumpStyle=unknown;")

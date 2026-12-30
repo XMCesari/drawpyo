@@ -54,21 +54,7 @@ class BarChart:
             glass (bool): Whether bars have a glass effect. Default: False
             rounded (bool): Whether bars have rounded corners. Default: False
         """
-        # Validate data
-        if not isinstance(data, dict):
-            raise TypeError("Data must be a dict.")
-        if not data:
-            raise ValueError("Data cannot be empty.")
-
-        invalid_keys = [key for key in data if not isinstance(key, str)]
-        if invalid_keys:
-            raise TypeError(f"All keys must be strings. Invalid: {invalid_keys}")
-
-        invalid_values = [
-            key for key, value in data.items() if not isinstance(value, (int, float))
-        ]
-        if invalid_values:
-            raise TypeError(f"Values must be numeric. Invalid: {invalid_values}")
+        self._validate_data(data)
 
         self._data: dict[str, Union[int, float]] = data.copy()
 
@@ -156,8 +142,9 @@ class BarChart:
     # Public methods
     # ------------------------------------------------------------------
 
-    def update_data(self, data: dict[str, Union[float, int]]) -> None:
-        # Validate data
+    @staticmethod
+    def _validate_data(data: dict[str, Union[float, int]]) -> None:
+        """Reject invalid data before any chart state is mutated."""
         if not isinstance(data, dict):
             raise TypeError("Data must be a dict.")
         if not data:
@@ -173,16 +160,54 @@ class BarChart:
         if invalid_values:
             raise TypeError(f"Values must be numeric. Invalid: {invalid_values}")
 
+        if any(value < 0 for value in data.values()):
+            raise ValueError("Negative values are not currently supported")
+
+    def update_data(self, data: dict[str, Union[float, int]]) -> None:
+        """Replace the chart data.
+
+        The update is transactional: if the new data is rejected or
+        rebuilding fails for any reason, the previous data, colors, and
+        rendered objects (including on attached pages) are kept unchanged,
+        so a later valid update can still be applied.
+        """
+        # Validate and compute candidate state before mutating anything, so
+        # a rejected update leaves the chart (and later updates) untouched.
+        self._validate_data(data)
+        new_bar_colors = self._normalize_colors(self._original_bar_colors, len(data))
+
+        old_data = self._data
+        old_bar_colors = self._bar_colors
         self._data = data.copy()
-        self._bar_colors = self._normalize_colors(self._original_bar_colors, len(data))
-        self._rebuild()
+        self._bar_colors = new_bar_colors
+        try:
+            self._rebuild()
+        except Exception:
+            self._data = old_data
+            self._bar_colors = old_bar_colors
+            raise
 
     def update_colors(
         self, bar_colors: list[Union[str, StandardColor, ColorScheme]]
     ) -> None:
+        """Replace the bar colors.
+
+        Like :meth:`update_data`, a rejected or failing update keeps the
+        previous colors and rendered objects unchanged.
+        """
+        # Normalize first: if this raises, no state has been mutated yet.
+        new_bar_colors = self._normalize_colors(bar_colors, len(self._data))
+
+        old_original_bar_colors = self._original_bar_colors
+        old_bar_colors = self._bar_colors
         self._original_bar_colors = bar_colors
-        self._bar_colors = self._normalize_colors(bar_colors, len(self._data))
-        self._rebuild()
+        self._bar_colors = new_bar_colors
+        try:
+            self._rebuild()
+        except Exception:
+            self._original_bar_colors = old_original_bar_colors
+            self._bar_colors = old_bar_colors
+            raise
 
     def move(self, new_position: tuple[int, int]) -> None:
         if not isinstance(new_position, (tuple, list)) or len(new_position) != 2:
@@ -223,12 +248,9 @@ class BarChart:
         return result
 
     def _calculate_scale(self) -> float:
-        values = list(self._data.values())
-        max_value = max(values)
-        min_value = min(values)
-
-        if min_value < 0:
-            raise ValueError("Negative values are not currently supported")
+        # Negative values are rejected by _validate_data() on construction
+        # and on update_data(), the only ways _data is set.
+        max_value = max(self._data.values())
         if max_value == 0:
             return 1
         return self._max_bar_height / max_value
@@ -251,15 +273,38 @@ class BarChart:
 
     def _rebuild(self) -> None:
         old_objects = self._group.objects.copy()
+        page_snapshots: list[tuple[Page, object]] = []
         self._group.objects.clear()
         try:
             self._build_chart()
+            # Snapshot every attached page only once building has succeeded
+            # and before syncing: syncing replaces objects page by page, so
+            # a failure on a later page must not leave earlier pages
+            # pointing at objects the group no longer holds. Snapshotting
+            # any earlier would also roll back unrelated changes made to
+            # the page while building (e.g. by a label formatter).
+            page_snapshots = [
+                (
+                    page,
+                    (
+                        page.objects.copy()
+                        if isinstance(page.objects, list)
+                        else page.objects
+                    ),
+                )
+                for page in self._pages
+            ]
             self._sync_pages(old_objects)
         except Exception:
             # Transactional: restore the group and every attached page so the
             # caller can retry and still replace all obsolete objects.
             self._group.objects[:] = old_objects
             self._group.update_geometry()
+            for page, snapshot in page_snapshots:
+                if isinstance(page.objects, list) and isinstance(snapshot, list):
+                    page.objects[:] = snapshot
+                else:
+                    page.objects = snapshot
             raise
 
     def _sync_pages(self, old_objects: list[Object]) -> None:

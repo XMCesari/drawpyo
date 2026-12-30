@@ -2,9 +2,39 @@ from typing import List, Optional, Any, Union, Dict
 from .xml_base import XMLBase
 from datetime import datetime
 from .utils import logger
-from os import path, makedirs
+from errno import ELOOP, EISDIR, ENOTDIR
+from os import W_OK, access, makedirs, path, readlink, stat, strerror
+from pathlib import Path
+from shutil import copymode
+from stat import S_ISDIR
 from sys import version_info
+from tempfile import TemporaryDirectory
 from .page import Page
+
+
+def _resolve_write_target(destination: str) -> Path:
+    """Resolve a regular-file write target without collapsing missing parents."""
+    current = destination
+    for _ in range(40):
+        parent_str, leaf = path.split(current)
+        if leaf in ("", ".", ".."):
+            raise IsADirectoryError(EISDIR, strerror(EISDIR), destination)
+        parent = parent_str or "."
+        if not S_ISDIR(stat(parent).st_mode):
+            raise NotADirectoryError(ENOTDIR, strerror(ENOTDIR), destination)
+        parent_path = Path(parent).resolve(strict=True)
+        candidate = parent_path / leaf
+        if not candidate.is_symlink():
+            if candidate.is_dir():
+                raise IsADirectoryError(EISDIR, strerror(EISDIR), destination)
+            return candidate
+        link_target = readlink(candidate)
+        current = (
+            link_target
+            if path.isabs(link_target)
+            else path.join(str(parent_path), link_target)
+        )
+    raise OSError(ELOOP, strerror(ELOOP), destination)
 
 
 class File(XMLBase):
@@ -126,7 +156,7 @@ class File(XMLBase):
     # File Handling
     ###########################################################
     def write(self, **kwargs: Any) -> str:
-        """This function write the file to disc at the path and name specified.
+        """Write the diagram to disk, replacing an existing file only after a successful write.
 
         Args:
             file_path (str, opt): The path to save the file in
@@ -143,19 +173,30 @@ class File(XMLBase):
         self.file_name = kwargs.get("file_name", self.file_name)
 
         overwrite: bool = kwargs.get("overwrite", True)
-        if overwrite:
-            write_mode = "w"
+        makedirs(self.file_path, exist_ok=True)
+        destination = path.join(self.file_path, self.file_name)
+        _, leaf = path.split(destination)
+        # Keep exclusive creation, directory-like paths, and writes to devices
+        # such as os.devnull on the original open() path. Only replace regular files.
+        if (
+            not overwrite
+            or leaf in ("", ".", "..")
+            or (path.exists(destination) and not path.isfile(destination))
+        ):
+            with open(destination, "w" if overwrite else "x", encoding="utf-8") as f:
+                f.write(self.xml)
         else:
-            write_mode = "x"
+            # Follow symlinks as open() does without collapsing missing parents.
+            target = _resolve_write_target(destination)
+            if target.exists() and not access(target, W_OK):
+                raise PermissionError(f"Cannot overwrite read-only file: {target}")
+            with TemporaryDirectory(dir=target.parent) as directory:
+                staged = Path(directory) / "diagram.drawio"
+                staged.write_text(self.xml, encoding="utf-8")
+                if target.exists():
+                    copymode(target, staged)
+                staged.replace(target)
 
-        if not path.exists(self.file_path):
-            makedirs(self.file_path)
-
-        with open(
-            path.join(self.file_path, self.file_name), write_mode, encoding="utf-8"
-        ) as f:
-            f.write(self.xml)
-            logger.info(f"📈 File contents: '{self.stats()}'")
-            logger.info(f"💾 Saved file: '{self.file_name}' at '{self.file_path}'")
-
-        return path.join(self.file_path, self.file_name)
+        logger.info(f"📈 File contents: '{self.stats()}'")
+        logger.info(f"💾 Saved file: '{self.file_name}' at '{self.file_path}'")
+        return destination

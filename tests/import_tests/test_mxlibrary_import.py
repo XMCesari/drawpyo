@@ -2,6 +2,7 @@ from unittest.mock import patch, mock_open
 import base64
 import urllib.parse
 import zlib
+import xml.etree.ElementTree as ET
 import pytest
 import os
 from pathlib import Path
@@ -380,3 +381,355 @@ class TestLocalFileIntegration:
         assert obj.width == 120
         assert obj.height == 60
         assert "fillColor=#dae8fc" in obj.baseStyle
+
+
+class TestMultiCellItems:
+    """Compound library icons keep every cell; undecodable entries are reported."""
+
+    GRAPH_XML = (
+        '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>'
+        '<mxCell id="2" vertex="1" style="shape=mxgraph.group;" parent="1">'
+        '<mxGeometry width="80" height="80" as="geometry"/></mxCell>'
+        '<mxCell id="3" vertex="1" style="shape=stencil(aaa);" parent="2">'
+        '<mxGeometry x="5" y="5" width="30" height="30" as="geometry"/></mxCell>'
+        '<mxCell id="4" vertex="1" style="shape=stencil(bbb);" parent="2">'
+        '<mxGeometry x="40" y="5" width="30" height="30" as="geometry"/></mxCell>'
+        '<mxCell id="5" edge="1" style="endArrow=none;" parent="2" source="3" target="4">'
+        '<mxGeometry relative="1" as="geometry"/></mxCell>'
+        "</root></mxGraphModel>"
+    )
+
+    @staticmethod
+    def _library(xml: str) -> str:
+        import json
+
+        return (
+            "<mxlibrary>"
+            + json.dumps([{"title": "Multi", "w": 80, "h": 80, "xml": xml}])
+            + "</mxlibrary>"
+        )
+
+    def _check(self, xml: str):
+        shapes, errors = parse_mxlibrary(self._library(xml))
+        assert errors == []
+        cells = {c.id: c for c in shapes["Multi"]["cells"]}
+        assert sorted(cells) == ["2", "3", "4", "5"]
+        assert cells["3"].parent == "2"
+        assert cells["3"].style == "shape=stencil(aaa);"
+        assert cells["3"].geometry.x == 5.0
+        assert cells["5"].source == "3" and cells["5"].target == "4"
+        assert cells["5"].is_edge and cells["3"].is_vertex
+
+    def test_plain_xml(self):
+        self._check(self.GRAPH_XML)
+
+    def test_escaped_xml(self):
+        import html
+
+        self._check(html.escape(self.GRAPH_XML))
+
+    def test_compressed_xml(self):
+        raw = zlib.compress(urllib.parse.quote(self.GRAPH_XML).encode())[2:-4]
+        self._check(base64.b64encode(raw).decode("ascii"))
+
+    def test_undecodable_entry_reported(self):
+        shapes, errors = parse_mxlibrary(self._library("AAAA!!not-xml"))
+        assert "Multi" not in shapes
+        assert len(errors) == 1 and "Multi" in errors[0]
+
+    def test_cells_without_vertex_or_edge_kept(self):
+        xml = (
+            '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>'
+            '<mxCell id="2" value="" style="shape=mxgraph.a;" parent="1">'
+            '<mxGeometry width="10" height="10" as="geometry"/></mxCell>'
+            '<mxCell id="3" style="shape=mxgraph.b;" parent="1"/>'
+            "</root></mxGraphModel>"
+        )
+        shapes, errors = parse_mxlibrary(self._library(xml))
+        assert errors == []
+        ids = [c.id for c in shapes["Multi"]["cells"]]
+        assert ids == ["2", "3"]
+
+    def test_base_style_skips_root_cells_without_vertex(self):
+        xml = (
+            '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>'
+            '<mxCell id="2" style="fillColor=none;strokeColor=none;" parent="1">'
+            '<mxGeometry x="10" width="84" height="73"/></mxCell>'
+            '<mxCell id="3" style="fillColor=#FFFFFF;shape=stencil(lVbb...);" parent="2">'
+            '<mxGeometry width="82" height="71"/></mxCell>'
+            "</root></mxGraphModel>"
+        )
+        shapes, errors = parse_mxlibrary(self._library(xml))
+        assert errors == []
+        assert shapes["Multi"]["baseStyle"] == "fillColor=none;strokeColor=none;"
+
+    def test_waypoints_and_wrappers_kept(self):
+        xml = (
+            '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>'
+            '<object label="L" id="2" foo="bar"><mxCell vertex="1" style="a;" parent="1">'
+            '<mxGeometry width="10" height="10" as="geometry"/></mxCell></object>'
+            '<mxCell id="3" vertex="1" style="b;" parent="1"/>'
+            '<mxCell id="4" edge="1" source="2" target="3" parent="1">'
+            '<mxGeometry relative="1" as="geometry"><Array as="points">'
+            '<mxPoint x="7" y="9"/></Array></mxGeometry></mxCell>'
+            "</root></mxGraphModel>"
+        )
+        shapes, errors = parse_mxlibrary(self._library(xml))
+        assert errors == []
+        cells = {c.id: c for c in shapes["Multi"]["cells"]}
+        assert cells["2"].object_attributes["foo"] == "bar"
+        assert cells["4"].geometry.points == [(7.0, 9.0)]
+
+    def test_standalone_cells_with_id_0_or_1_kept(self):
+        # Only the graph-model root (id 0) and default layer (id 1, parent 0) are
+        # structural, and only when they are not marked vertex/edge.
+        for cell_id, parent in (("1", "9"), ("0", None), ("1", "0")):
+            attrs = f' parent="{parent}"' if parent is not None else ""
+            xml = f'<mxCell id="{cell_id}" vertex="1" style="s1;"{attrs}/>'
+            shapes, errors = parse_mxlibrary(self._library(xml))
+            assert errors == [], (cell_id, parent)
+            assert [c.id for c in shapes["Multi"]["cells"]] == [cell_id]
+            assert shapes["Multi"]["baseStyle"] == "s1;"
+
+    def test_structural_cells_still_dropped(self):
+        xml = (
+            '<mxCell id="0"/><mxCell id="1" parent="0"/>'
+            '<mxCell id="2" vertex="1" style="s2;" parent="1"/>'
+        )
+        shapes, errors = parse_mxlibrary(self._library(xml))
+        assert errors == []
+        assert [c.id for c in shapes["Multi"]["cells"]] == ["2"]
+
+    def test_insert_twice_and_attach_later(self):
+        shapes, errors = parse_mxlibrary(self._library(self.GRAPH_XML))
+        assert not errors
+        page = drawpyo.Page()
+        first = drawpyo.diagram.object_from_library(
+            shapes, "Multi", page=page, position=(50, 60)
+        )
+        second = drawpyo.diagram.Object.create_from_library(shapes, "Multi")
+        second.position = (200, 100)
+        second.page = page
+
+        cells = ET.fromstring(page.xml).findall(".//mxCell")
+        assert len({cell.get("id") for cell in cells}) == len(cells)
+        for icon in (first, second):
+            left, right = icon.children
+            assert left.position == (icon.position[0] + 5, icon.position[1] + 5)
+            assert left.style == "shape=stencil(aaa);"
+            assert right.style == "shape=stencil(bbb);"
+            assert left.page is right.page is page
+            (edge,) = left.out_edges
+            assert isinstance(edge, drawpyo.diagram.Edge)
+            assert edge.target is right and edge in right.in_edges
+            assert edge.page is page
+            saved = next(c for c in cells if c.get("id") == str(edge.id))
+            assert saved.get("source") == str(left.id)
+            assert saved.get("target") == str(right.id)
+            assert saved.get("parent") == str(icon.id)
+            assert saved.get("style") == "endArrow=none;"
+            assert saved.find("mxGeometry").get("relative") == "1"
+
+        first.children[0].width = 99
+        assert second.children[0].width == 30
+        assert shapes["Multi"]["cells"][1].geometry.width == 30
+
+    def test_remove_compound_includes_internal_cells_and_edges(self):
+        shapes, errors = parse_mxlibrary(self._library(self.GRAPH_XML))
+        assert not errors
+        page = drawpyo.Page()
+        drawpyo.diagram.object_from_library(shapes, "Multi", page=page)
+        before = page.xml
+        icon = drawpyo.diagram.object_from_library(shapes, "Multi", page=page)
+
+        page.remove_object(icon)
+
+        assert page.xml == before
+
+    @pytest.mark.parametrize("tag", ["object", "UserObject"])
+    @pytest.mark.parametrize("value", ["A & B", ""])
+    def test_wrapped_root_value_override(self, tag, value):
+        xml = (
+            f'<{tag} id="2" label="Original" custom="keep">'
+            f'<mxCell vertex="1" parent="1" style="group;"/></{tag}>'
+            '<object id="3" label="Child">'
+            '<mxCell vertex="1" parent="2" style="ellipse;"/></object>'
+        )
+        shapes, errors = parse_mxlibrary(self._library(xml))
+        assert not errors
+        icon = drawpyo.diagram.object_from_library(shapes, "Multi", value=value)
+        wrapper = ET.fromstring(icon.xml)
+        assert wrapper.tag == tag
+        assert wrapper.get("label") == value
+        assert wrapper.get("custom") == "keep"
+        assert ET.fromstring(icon.children[0].xml).get("label") == "Child"
+
+        original = drawpyo.diagram.object_from_library(shapes, "Multi")
+        assert ET.fromstring(original.xml).get("label") == "Original"
+
+    def test_multiple_roots_keep_stencils_and_relative_geometry(self, monkeypatch):
+        from drawpyo.diagram.objects import base_libraries
+
+        stencil = (
+            '<shape name="Box" w="10" h="10"><foreground>'
+            '<rect x="0" y="0" w="10" h="10"/><fillstroke/></foreground></shape>'
+        )
+        data = zlib.compress(urllib.parse.quote(stencil).encode())[2:-4]
+        style = f"rounded=1;shape=stencil({base64.b64encode(data).decode()});"
+        xml = (
+            '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>'
+            '<mxCell id="2" parent="1" style="group;">'
+            '<mxGeometry x="10" width="60" height="40" as="geometry"/></mxCell>'
+            f'<mxCell id="3" parent="2" style="{style}" connectable="0">'
+            '<mxGeometry x="0.5" width="20" height="20" relative="1" as="geometry">'
+            '<mxPoint as="offset" x="-10"/></mxGeometry>'
+            '</mxCell><UserObject id="4" label="Caption" custom="test">'
+            '<mxCell parent="1" vertex="1" style="text;">'
+            '<mxGeometry y="40" width="80" height="40" as="geometry"/></mxCell>'
+            "</UserObject></root></mxGraphModel>"
+        )
+        shapes, errors = parse_mxlibrary(self._library(xml))
+        assert not errors
+        monkeypatch.setitem(base_libraries, "compound", shapes)
+        page = drawpyo.Page()
+        group = drawpyo.diagram.object_from_library(
+            "compound", "Multi", position=(80, 40), page=page
+        )
+        assert group.baseStyle == "group"
+        root = ET.fromstring(page.xml)
+        wrapper = root.find(".//UserObject")
+        assert wrapper.get("id") != "4"
+        assert wrapper.get("custom") == "test"
+        # The caption follows the stencil in the original stacking order.
+        assert list(root.find(".//root"))[-1] is wrapper
+        assert wrapper.find("mxCell").get("parent") == str(group.id)
+        box = root.find(f".//mxCell[@style='{style}']")
+        assert box.get("connectable") == "0"
+        parent = root.find(f".//mxCell[@id='{box.get('parent')}']")
+        assert parent.get("parent") == str(group.id)
+        assert float(parent.find("mxGeometry").get("x")) == 10
+        assert box.find("mxGeometry").get("relative") == "1"
+        assert float(box.find("mxGeometry").get("x")) == 0.5
+        offset = box.find('mxGeometry/mxPoint[@as="offset"]')
+        assert float(offset.get("x")) == -10
+        wrapped = next(c for c in shapes["Multi"]["cells"] if c.id == "4")
+        assert wrapped.user_object_attributes["id"] == "4"
+
+    def test_compound_style_overrides_apply_only_to_the_root(self):
+        xml = self.GRAPH_XML.replace('id="2"', 'id="2" connectable="0"')
+        shapes, errors = parse_mxlibrary(self._library(xml))
+        assert not errors
+        parent = drawpyo.diagram.Object()
+        icon = drawpyo.diagram.object_from_library(
+            shapes,
+            "Multi",
+            parent=parent,
+            strokeWidth=3,
+            fontSize=18,
+            rotation=90,
+            dashed=True,
+            connectable="1",
+        )
+        assert parent.children == [icon]
+        cell = ET.fromstring(icon.xml)
+        assert cell.get("connectable") == "1"
+        style = cell.get("style").split(";")
+        assert "strokeWidth=3" in style
+        assert "fontSize=18" in style
+        assert "rotation=90" in style
+        assert "dashed=1" in style
+        assert icon.children[0].style == "shape=stencil(aaa);"
+        original = drawpyo.diagram.object_from_library(shapes, "Multi")
+        assert original.connectable == "0"
+        assert original.style == "shape=mxgraph.group;"
+
+    @pytest.mark.parametrize("wrapper", ["object", "UserObject"])
+    @pytest.mark.parametrize("option", ["tooltip", "tag"])
+    def test_wrapped_root_keeps_metadata(self, wrapper, option):
+        xml = (
+            f'<{wrapper} id="2" label="Original" custom="keep" tags="old" tooltip="tip">'
+            f'<mxCell vertex="1" parent="1" style="group;"/></{wrapper}>'
+            '<mxCell id="3" vertex="1" parent="2" style="ellipse;"/>'
+        )
+        shapes, errors = parse_mxlibrary(self._library(xml))
+        assert not errors
+        icon = drawpyo.diagram.object_from_library(shapes, "Multi", **{option: "A & B"})
+        saved = ET.fromstring(icon.xml)
+        assert saved.tag == wrapper
+        assert saved.get("id") == str(icon.id)
+        assert saved.get("label") == "Original"
+        assert saved.get("custom") == "keep"
+        assert saved.get("tags") == ("A & B" if option == "tag" else "old")
+        assert saved.get("tooltip") == ("A & B" if option == "tooltip" else "tip")
+        assert saved.find("mxCell").get("id") is None
+
+    def test_edge_label_waypoints_and_free_endpoint(self):
+        xml = (
+            '<mxCell id="3" edge="1" source="2" parent="1" value="A &amp;amp; B" '
+            'style="endArrow=open;rounded=1;"><mxGeometry x="0.2" y="-3" '
+            'width="4" height="8" as="geometry">'
+            '<mxPoint x="14.5" y="16" as="targetPoint"/>'
+            '<Array as="points"><mxPoint x="7.5" y="9"/><mxPoint y="12"/>'
+            "</Array></mxGeometry></mxCell>"
+            '<mxCell id="2" parent="1" vertex="1" style="ellipse;"/>'
+        )
+        shapes, errors = parse_mxlibrary(self._library(xml))
+        assert not errors
+        page = drawpyo.Page()
+        group = drawpyo.diagram.object_from_library(shapes, "Multi", page=page)
+        saved = ET.fromstring(page.xml).find('.//mxCell[@edge="1"]')
+        assert saved.get("parent") == str(group.id)
+        assert saved.get("value") == "A & B"
+        assert saved.get("source") == str(group.children[0].id)
+        assert "target" not in saved.attrib
+        geometry = saved.find("mxGeometry")
+        assert float(geometry.get("x")) == 0.2
+        assert float(geometry.get("height")) == 8
+        assert [
+            (float(p.get("x")), float(p.get("y")))
+            for p in geometry.findall("Array/mxPoint")
+        ] == [(7.5, 9), (0, 12)]
+        assert float(geometry.find('mxPoint[@as="targetPoint"]').get("x")) == 14.5
+
+    def test_offset_inside_a_single_root_is_preserved(self):
+        xml = (
+            '<mxCell id="2" vertex="1" parent="1" style="group">'
+            '<mxGeometry y="3.32" width="80" height="76.68" as="geometry"/></mxCell>'
+            '<mxCell id="3" vertex="1" parent="2" style="ellipse;">'
+            '<mxGeometry y="-3.32" width="10" height="10" as="geometry"/></mxCell>'
+        )
+        shapes, errors = parse_mxlibrary(self._library(xml))
+        assert not errors
+        icon = drawpyo.diagram.object_from_library(shapes, "Multi", position=(10, 20))
+        (group,) = icon.children
+        assert group.position_rel_to_parent == (0, 3.32)
+        assert group.height == 76.68
+        assert group.children[0].position == pytest.approx((10, 20))
+
+    def test_unknown_edge_endpoint_does_not_add_a_partial_icon(self):
+        xml = self.GRAPH_XML.replace('target="4"', 'target="missing"')
+        shapes, errors = parse_mxlibrary(self._library(xml))
+        assert not errors
+        page = drawpyo.Page()
+        parent = drawpyo.diagram.Object(page=page)
+        sibling = drawpyo.diagram.Object(parent=parent, page=page)
+        before = list(page.objects)
+        with pytest.raises(ValueError, match="missing"):
+            drawpyo.diagram.object_from_library(
+                shapes, "Multi", page=page, parent=parent
+            )
+        assert page.objects == before
+        assert parent.children == [sibling]
+
+    def test_cells_not_leaked_into_object_style(self):
+        from drawpyo.diagram.objects import object_from_library
+
+        for xml in (
+            self.GRAPH_XML,
+            '<mxCell id="2" vertex="1" style="fillColor=#fff;" parent="1"/>',
+        ):
+            shapes, errors = parse_mxlibrary(self._library(xml))
+            assert errors == []
+            obj = object_from_library(shapes, "Multi")
+            assert "cells" not in obj.style_attributes
+            assert "cells" not in obj.style

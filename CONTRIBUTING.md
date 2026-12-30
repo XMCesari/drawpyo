@@ -24,22 +24,44 @@ This will start a localhost instance of the documentation that will watch the `d
 
 #### Testing
 
-Drawpyo uses [tox](https://tox.wiki/) as a test manager. This creates virtual environments for each Python version and runs pytest in each one. The `tox.ini` file configures the testing workflow, including all the Python versions to test against. It also runs the [black](https://pypi.org/project/black/) formatter against the library to format the files.
+Drawpyo uses [tox](https://tox.wiki/) as a test manager. The `tox.ini` file mirrors the CI checks: it validates formatting with Black (`format-check`, without modifying files), builds the documentation in strict mode (`docs`), builds and validates package distributions (`build`), and runs `pytest` across the supported Python versions (`py310`–`py315`, skipping any versions not installed locally).
 
-To run the test suite enter in your terminal:
+To run the full local validation suite:
 
 ```shell
 uv run tox
+```
+
+You can also run individual checks directly with `uv run` (or `uv run tox -e <env>`):
+
+```shell
+# Check formatting with the pinned Black version (without modifying files)
+uv run black --check .
+
+# Format code in place (or: uv run tox -e format)
+uv run black .
+
+# Run tests with pytest
+uv run pytest --maxfail=1 --disable-warnings -q
+
+# Build docs in strict mode (or: uv run tox -e docs)
+NO_MKDOCS_2_WARNING=1 uv run mkdocs build --strict
+
+# Build distributions and validate metadata (or: uv run tox -e build)
+uv run python -m build && uv run twine check --strict dist/*
 ```
 
 #### Pull Requests
 
 Ensure there is an existing issue describing the bug, feature, or improvement. If not, create one and discuss the approach before starting work. Fork the repository and create a feature branch from the `dev` branch.
 
+CI runs automatically on pushes and pull requests targeting both `dev` and `main`.
+
 **PR Requirements:**
-- Code builds successfully and all tests pass.
-- Code is formatted with Black (`uv run black .`). CI runs `black --check`.
-- The docs build cleanly in strict mode (`uv run mkdocs build --strict`). CI runs this on every PR.
+- Code builds successfully and all tests pass across supported Python versions (Python 3.10–3.15).
+- Code passes the pinned Black formatting check (`uv run black --check .` / `black==25.11.0`). Run `uv run black .` to format changes before pushing.
+- The docs build cleanly in strict mode (`NO_MKDOCS_2_WARNING=1 uv run mkdocs build --strict`).
+- Source and wheel distributions build and pass `twine check --strict`.
 - New functionality includes appropriate tests.
 - Documentation is updated if behavior or usage has changed.
 - No unnecessary formatting or unrelated refactoring is included.

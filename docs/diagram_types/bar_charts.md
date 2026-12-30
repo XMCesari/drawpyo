@@ -54,3 +54,14 @@ There are a number of configuration parameters available to fine-tune the layout
 With a few visual adjustments, the resulting chart renders as:
 
 ![coffee\_grinders\_chart](../img/bar_chart/coffee_grinders_chart.png)
+## Updating a chart
+
+A chart can be changed after creation with `update_data()` and
+`update_colors()`, including after it has been added to one or more pages;
+the rendered objects on every attached page are replaced in place.
+
+Updates are transactional. If an update is rejected — for example invalid
+or negative data, unusable colors, or a label formatter that raises — the
+exception propagates and the chart keeps its previous data, colors, and
+rendered objects exactly as they were. Nothing is left half-updated, so
+correcting the input and calling the update again works as expected.

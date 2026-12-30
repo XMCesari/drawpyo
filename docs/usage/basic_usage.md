@@ -21,7 +21,9 @@ Files can be written simply with the write() function. This function takes a few
 | - | - |
 | `file_path` | This will overwrite the previously set file_path. |
 | `file_name` | This will overwrite the previously set file_name. Like file_path, useful in creating multiple copies of a diagram with slight variations |
-| `overwrite` | This boolean parameter controls whether an existing diagram should be overwritten or not. |
+| `overwrite` | Defaults to `True`. Set it to `False` to raise `FileExistsError` if the destination already exists. |
+
+When overwriting a diagram, Drawpyo writes a temporary copy in the destination directory before replacing the original. If generating or writing the XML fails, the original diagram stays intact.
 
 ## Pages
 

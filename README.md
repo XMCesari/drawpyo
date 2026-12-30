@@ -18,6 +18,14 @@ Available here!
 
 https://drawpyo.com/
 
+# Installation
+
+Install [drawpyo from PyPI](https://pypi.org/project/drawpyo/) with pip:
+
+```bash
+python -m pip install drawpyo
+```
+
 # Basic Usage
 
 The basic mode of interacting with drawpyo is to manually create, style, and place objects just like you would using the Draw.io UI. There are a number of ways to style objects and you can write your own functionality for automatically handling style or placement.
@@ -52,8 +60,6 @@ item_from_lib = drawpyo.diagram.object_from_library(
 ```
 
 ## Import external shape libraries
-
-Requires drawpyo 0.2.6 or later. This functionality is available on `main` but is not included in the 0.2.5 release.
 
 You can import and use external Draw.io XML shape libraries (e.g., Azure, AWS, Google Cloud icons):
 

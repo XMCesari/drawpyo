@@ -1,4 +1,5 @@
 import re
+import xml.etree.ElementTree as ET
 
 import pytest
 
@@ -119,3 +120,28 @@ def test_parsed_diagram_add_to_offset(diagram):
     assert obj_2 is not None
     assert obj_1.position == (360, 390)
     assert obj_2.position == (160, 300)
+
+
+def test_instantiate_keeps_wrappers_and_links_local_to_each_copy(diagram):
+    page_a, page_b = Page(), Page()
+    first = diagram.instantiate(page_a, offset=(100, 0))
+    original_xml = page_a.xml
+    second = diagram.instantiate(page_b, offset=(200, 0))
+    diagram.instantiate(page_b)
+
+    user_id = "2xg5nJA0Zl71o69cM8dW-2"
+    first_attrs = first.get_by_id(user_id).user_object_attributes
+    second_attrs = second.get_by_id(user_id).user_object_attributes
+    assert first_attrs["link"] == f"data:page/id,{page_a.diagram.id}"
+    assert second_attrs["link"] == f"data:page/id,{page_b.diagram.id}"
+    second_attrs["name"] = "Updated"
+    assert page_a.xml == original_xml
+    assert diagram.get_by_id(user_id).user_object_attributes["name"] == "Name"
+    assert diagram.get_by_id(user_id).user_object_attributes["id"] == user_id
+
+    root = ET.fromstring(page_b.xml).find(".//root")
+    ids = [cell.get("id") for cell in root]
+    assert len(set(ids)) == len(ids) == 10  # Two structural cells and two copies
+    for cell in root.findall(".//mxCell[@edge='1']"):
+        assert cell.get("source") in ids
+        assert cell.get("target") in ids

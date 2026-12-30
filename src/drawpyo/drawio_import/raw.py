@@ -10,6 +10,7 @@ class RawGeometry:
     height: Optional[float] = None
     relative: bool = False
     points: List[Tuple[float, float]] = field(default_factory=list)
+    named_points: Dict[str, Tuple[float, float]] = field(default_factory=dict)
 
 
 @dataclass
@@ -31,3 +32,4 @@ class RawMxCell:
     target: Optional[str] = None
 
     geometry: Optional[RawGeometry] = None
+    connectable: Optional[str] = None

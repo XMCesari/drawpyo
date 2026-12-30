@@ -144,6 +144,24 @@ class TestBarChartUpdateData:
         with pytest.raises(TypeError, match="must be numeric"):
             chart.update_data({"X": "invalid"})
 
+    def test_rejected_negative_update_keeps_old_data(self):
+        """A failed update must not leave rejected data behind (#183)."""
+        chart = BarChart({"A": 10, "B": 20})
+        page = Page()
+        chart.add_to_page(page)
+        original_xml = page.xml
+
+        with pytest.raises(
+            ValueError, match="Negative values are not currently supported"
+        ):
+            chart.update_data({"bad": -1})
+
+        assert chart.data == {"A": 10, "B": 20}
+        assert page.xml == original_xml
+        # A later unrelated valid update still succeeds.
+        chart.update_colors(["#ff0000"])
+        assert chart._bar_colors == ["#ff0000", "#ff0000"]
+
     def test_update_data_adjusts_colors(self):
         """Test that colors are adjusted when data length changes."""
         chart = BarChart({"A": 10, "B": 20}, bar_colors=["#ff0000", "#00ff00"])
@@ -705,3 +723,191 @@ class TestBarChartAttachedUpdates:
         assert "new" in {
             cell.get("value") for cell in ET.fromstring(page.xml).iter("mxCell")
         }
+
+
+class TestBarChartRejectedUpdates:
+    """A rejected update keeps prior state and allows a later retry (#183)."""
+
+    @staticmethod
+    def assert_xml_matches_page(page):
+        """Serialized XML parses and describes exactly the page objects."""
+        cells = ET.fromstring(page.xml).findall(".//mxCell")
+        ids = [cell.get("id") for cell in cells]
+        assert len(ids) == len(set(ids))
+        assert set(ids) == {str(obj.id) for obj in page.objects}
+        return {cell.get("value") for cell in cells}
+
+    def test_color_normalization_failure_keeps_old_colors(self):
+        chart = BarChart({"A": 10, "B": 20}, bar_colors=["#aa0000"])
+        page = Page()
+        chart.add_to_page(page)
+        original_xml = page.xml
+
+        with pytest.raises(TypeError):
+            chart.update_colors(123)
+
+        assert chart._original_bar_colors == ["#aa0000"]
+        assert chart._bar_colors == ["#aa0000", "#aa0000"]
+        assert page.xml == original_xml
+        self.assert_xml_matches_page(page)
+
+        # The stored colors were not corrupted: a data update still works,
+        # and a later valid color update takes effect.
+        chart.update_data({"A": 10, "B": 20, "C": 30})
+        assert chart._bar_colors == ["#aa0000"] * 3
+        chart.update_colors(["#00aa00"])
+        assert chart._bar_colors == ["#00aa00"] * 3
+        assert "fillColor=#00aa00;" in page.xml
+        self.assert_xml_matches_page(page)
+
+    def test_formatter_failure_in_update_data_keeps_old_state(self):
+        def format_label(key, value):
+            if key == "bad":
+                raise RuntimeError("Label failed")
+            return key
+
+        chart = BarChart(
+            {"old": 1}, base_label_formatter=format_label, bar_colors=["#aa0000"]
+        )
+        page = Page()
+        chart.add_to_page(page)
+        original_xml = page.xml
+
+        with pytest.raises(RuntimeError, match="Label failed"):
+            chart.update_data({"partial": 2, "bad": 3})
+
+        assert chart.data == {"old": 1}
+        assert chart._bar_colors == ["#aa0000"]
+        assert page.xml == original_xml
+        values = self.assert_xml_matches_page(page)
+        assert "old" in values
+        assert "partial" not in values
+        assert "bad" not in values
+
+        chart.update_data({"new": 3})
+        assert chart.data == {"new": 3}
+        assert "new" in self.assert_xml_matches_page(page)
+
+    def test_formatter_failure_in_update_colors_keeps_old_colors(self):
+        failing = {"enabled": False}
+
+        def format_label(key, value):
+            if failing["enabled"]:
+                raise RuntimeError("Label failed")
+            return key
+
+        chart = BarChart(
+            {"A": 10}, base_label_formatter=format_label, bar_colors=["#aa0000"]
+        )
+        page = Page()
+        chart.add_to_page(page)
+        original_xml = page.xml
+
+        failing["enabled"] = True
+        with pytest.raises(RuntimeError, match="Label failed"):
+            chart.update_colors(["#00aa00"])
+
+        assert chart._original_bar_colors == ["#aa0000"]
+        assert chart._bar_colors == ["#aa0000"]
+        assert page.xml == original_xml
+        self.assert_xml_matches_page(page)
+
+        failing["enabled"] = False
+        chart.update_colors(["#00aa00"])
+        assert chart._bar_colors == ["#00aa00"]
+        assert "fillColor=#00aa00;" in page.xml
+        assert "fillColor=#aa0000;" not in page.xml
+        self.assert_xml_matches_page(page)
+
+    def test_page_sync_failure_rolls_back_every_page(self):
+        chart = BarChart({"old": 1}, background_color="#eeeeee")
+        pages = [Page(), Page()]
+        for page in pages:
+            chart.add_to_page(page)
+        old_objects = chart.group.objects.copy()
+        old_xml = [page.xml for page in pages]
+
+        # The second page rejects replacement mid-sync; the first page,
+        # already synced, must be rolled back too.
+        objects = pages[1].objects
+        pages[1].objects = tuple(objects)
+        try:
+            with pytest.raises(TypeError):
+                chart.update_data({"new": 3})
+        finally:
+            pages[1].objects = objects
+
+        assert chart.data == {"old": 1}
+        assert chart.group.objects == old_objects
+        assert [page.xml for page in pages] == old_xml
+        for page in pages:
+            values = self.assert_xml_matches_page(page)
+            assert "old" in values
+            assert "new" not in values
+
+        chart.update_data({"new": 3})
+        for page in pages:
+            assert all(obj not in page.objects for obj in old_objects)
+            assert all(obj in page.objects for obj in chart.group.objects)
+            assert "new" in self.assert_xml_matches_page(page)
+
+    def test_rejected_update_serialized_xml_stays_valid(self):
+        chart = BarChart({"A": 10, "B": 20}, title="Sales")
+        page = Page()
+        unrelated = Object(page=page, value="Unrelated")
+        chart.add_to_page(page)
+        original_xml = page.xml
+
+        with pytest.raises(
+            ValueError, match="Negative values are not currently supported"
+        ):
+            chart.update_data({"bad": -1})
+
+        assert page.xml == original_xml
+        values = self.assert_xml_matches_page(page)
+        assert {"A", "B", "Sales", "Unrelated"} <= values
+        assert "bad" not in values
+        assert unrelated in page.objects
+
+    def test_formatter_failure_does_not_roll_back_unrelated_chart(self):
+        # A formatter runs while the chart is being rebuilt. If it updates
+        # another chart on the same page and then raises, rolling this
+        # chart back must not undo the other chart's successful update.
+        other = BarChart({"before": 1})
+        updated = {"done": False}
+
+        def format_label(key, value):
+            if key == "bad" and not updated["done"]:
+                updated["done"] = True
+                other.update_data({"after": 2, "extra": 3})
+                raise RuntimeError("Label failed")
+            return key
+
+        chart = BarChart({"old": 1}, base_label_formatter=format_label)
+        page = Page()
+        chart.add_to_page(page)
+        other.add_to_page(page)
+        old_objects = chart.group.objects.copy()
+        other_old_objects = other.group.objects.copy()
+
+        with pytest.raises(RuntimeError, match="Label failed"):
+            chart.update_data({"bad": 2})
+
+        # This chart keeps its previous state...
+        assert chart.data == {"old": 1}
+        assert chart.group.objects == old_objects
+        assert all(obj in page.objects for obj in old_objects)
+        # ...while the unrelated chart's update stays in effect.
+        assert other.data == {"after": 2, "extra": 3}
+        assert all(obj in page.objects for obj in other.group.objects)
+        assert all(obj not in page.objects for obj in other_old_objects)
+        values = self.assert_xml_matches_page(page)
+        assert {"old", "after", "extra"} <= values
+        assert "before" not in values
+        assert "bad" not in values
+
+        # And this chart can still be updated afterwards.
+        chart.update_data({"new": 3})
+        assert all(obj in page.objects for obj in chart.group.objects)
+        assert all(obj in page.objects for obj in other.group.objects)
+        assert {"new", "after", "extra"} <= self.assert_xml_matches_page(page)

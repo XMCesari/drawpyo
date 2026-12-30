@@ -2,12 +2,14 @@ import base64
 import binascii
 import xml.etree.ElementTree as ET
 import zlib
+from copy import copy, deepcopy
 from dataclasses import dataclass, field
+from itertools import count
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 from urllib.parse import unquote
 
-from drawpyo import Page, logger
+from drawpyo import Page, XMLBase, logger
 from drawpyo.diagram import DiagramBase, Edge, Object
 
 from .raw import RawGeometry, RawMxCell
@@ -41,6 +43,41 @@ class ParsedDiagram:
     def element_count(self) -> int:
         """Total number of elements (shapes + edges)."""
         return len(self.shapes) + len(self.edges)
+
+    def instantiate(self, page: Page, offset: tuple = (0, 0)) -> "ParsedDiagram":
+        """Attach an independent copy to a page and return it.
+
+        The copy has fresh cell IDs on the destination page. Its get_by_id()
+        still accepts the template's original IDs, so callers can edit a
+        particular shape or edge without knowing its new ID.
+
+        Args:
+            page: Page to receive the copied shapes and edges.
+            offset: (dx, dy) applied to the copy's top-level shapes and waypoints.
+        """
+        elements = [*self.shapes, *self.edges]
+        # Allocate every cell first. Deepcopy can then resolve connections and
+        # parent links without recursively walking a long chain of edges.
+        memo: Dict[int, Any] = {id(element): copy(element) for element in elements}
+        for element in elements:
+            if element.page is not None:
+                memo[id(element.page)] = None  # Don't copy an entire source file.
+
+        used_ids = set(self._id_map)
+        for obj in page.objects:
+            used_ids.add(str(obj.id))
+            used_ids.update(str(attrs["id"]) for attrs in _wrappers_with_ids(obj))
+        new_ids = (str(i) for i in count(2) if str(i) not in used_ids)
+        for element in elements:
+            clone = memo[id(element)]
+            vars(clone).update(deepcopy(vars(element), memo))
+            clone._id = next(new_ids)
+            for attrs in _wrappers_with_ids(clone):
+                attrs["id"] = clone.id
+
+        instance = deepcopy(self, memo)
+        instance.add_to(page, offset)
+        return instance
 
     def add_to(
         self,
@@ -82,6 +119,14 @@ class ParsedDiagram:
                         point.y = point.y + dy
 
 
+def _wrappers_with_ids(element: XMLBase) -> Iterator[Dict[str, str]]:
+    """Wrapped cells can serialize an ID on the wrapper instead of mxCell."""
+    for name in ("object_attributes", "user_object_attributes"):
+        attrs = getattr(element, name, None)
+        if attrs and "id" in attrs:
+            yield attrs
+
+
 # -----------------------------
 # XML Parsing
 # -----------------------------
@@ -111,6 +156,7 @@ def _build_raw_cell(
         is_edge=cell_elem.get("edge") == "1",
         source=cell_elem.get("source"),
         target=cell_elem.get("target"),
+        connectable=cell_elem.get("connectable"),
     )
 
     geo_elem = cell_elem.find("mxGeometry")
@@ -120,10 +166,10 @@ def _build_raw_cell(
         points_array = geo_elem.find("Array[@as='points']")
         if points_array is not None:
             for point_elem in points_array.findall("mxPoint"):
-                x = point_elem.get("x")
-                y = point_elem.get("y")
-                if x is not None and y is not None:
-                    points.append((float(x), float(y)))
+                # Draw.io omits coordinates whose value is zero.
+                points.append(
+                    (float(point_elem.get("x", 0)), float(point_elem.get("y", 0)))
+                )
 
         cell.geometry = RawGeometry(
             x=float(geo_elem.get("x")) if geo_elem.get("x") else None,
@@ -132,6 +178,10 @@ def _build_raw_cell(
             height=(float(geo_elem.get("height")) if geo_elem.get("height") else None),
             relative=geo_elem.get("relative") == "1",
             points=points,
+            named_points={
+                p.attrib["as"]: (float(p.get("x", 0)), float(p.get("y", 0)))
+                for p in geo_elem.findall("mxPoint[@as]")
+            },
         )
 
     return cell
@@ -209,30 +259,27 @@ def _parse_pages(
 def _parse_cells(root: ET.Element) -> Dict[str, RawMxCell]:
     cells: Dict[str, RawMxCell] = {}
 
-    for wrapper_tag in ("object", "UserObject"):
-        for wrapper_elem in root.findall(f".//{wrapper_tag}"):
-            cell_elem = wrapper_elem.find("mxCell")
-            if cell_elem is None:
-                continue
-
-            wrapper_attrs = dict(wrapper_elem.attrib)
-            cell_id = cell_elem.get("id") or wrapper_attrs.get("id")
-            cell = _build_raw_cell(cell_elem, cell_id_override=cell_id)
-            if cell is None:
-                continue
-
-            if wrapper_tag == "UserObject":
-                cell.user_object_attributes = wrapper_attrs
-            else:
-                cell.object_attributes = wrapper_attrs
-
-            cells[cell.id] = cell
-
+    # mxGraph uses document order for stacking. Look up wrappers without
+    # moving their cells ahead of the unwrapped ones.
+    wrappers = {
+        child: wrapper
+        for wrapper in root.iter()
+        if wrapper.tag in ("object", "UserObject")
+        for child in wrapper.findall("mxCell")
+    }
     for cell_elem in root.findall(".//mxCell"):
-        cell = _build_raw_cell(cell_elem)
+        wrapper = wrappers.get(cell_elem)
+        cell_id = cell_elem.get("id")
+        if wrapper is not None:
+            cell_id = cell_id or wrapper.get("id")
+        cell = _build_raw_cell(cell_elem, cell_id_override=cell_id)
         if cell is None or cell.id in cells:
             continue
-
+        if wrapper is not None:
+            if wrapper.tag == "UserObject":
+                cell.user_object_attributes = dict(wrapper.attrib)
+            else:
+                cell.object_attributes = dict(wrapper.attrib)
         cells[cell.id] = cell
 
     # Link parent -> children (required for nested objects)
