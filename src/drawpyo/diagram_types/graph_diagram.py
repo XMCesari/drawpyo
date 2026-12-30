@@ -6,6 +6,7 @@ from collections.abc import Iterable, Mapping
 from os import PathLike
 
 from ..diagram.edges import Edge
+from ..diagram.extended_objects import Table
 from ..diagram.objects import Object
 from ..file import File
 from ..page import Page
@@ -59,11 +60,27 @@ class GraphDiagram:
         for node in nodes:
             if not isinstance(node, Object):
                 raise TypeError("Graph nodes must be Object instances")
-            if node.page is not None or node.xml_parent is not None:
+            if (
+                node.page is not None
+                or node.parent is not None
+                or node.xml_parent is not None
+            ):
                 raise ValueError("Graph nodes must be unattached objects")
-            if str(node.id) in ids:
+            # Assigning a page to these objects also attaches unvalidated cells.
+            if isinstance(node, Table) or getattr(node, "_library_parts", None):
+                raise ValueError("Graph nodes must be single-cell objects")
+
+            node_id = str(node.id)
+            if node.id is None or not node_id.strip():
+                raise ValueError("Graph nodes must have a non-empty ID")
+            if node_id in ids:
                 raise ValueError(f"Duplicate or reserved node ID: {node.id}")
-            ids.add(str(node.id))
+            # Edges use node.id, but a wrapper can override the ID in the XML.
+            wrapper = node.user_object_attributes or node.object_attributes
+            wrapper_id = wrapper.get("id")
+            if wrapper_id is not None and str(wrapper_id) != node_id:
+                raise ValueError("Wrapper ID must match the node ID")
+            ids.add(node_id)
 
         diagram = cls(file_name=file_name, file_path=file_path)
         diagram.objects = list(nodes)
