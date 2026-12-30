@@ -22,8 +22,13 @@ graph.edges[0].strokeColor = "#0050ef"
 graph.write()
 ```
 
-The graph adds your objects to a new page, so use objects that do not
-already belong to a page or parent. Their styles and positions are preserved.
+The graph accepts unattached, single-cell objects. A node cannot already
+belong to a page or parent. Tables and multi-cell library icons are not
+supported. Use unique, non-empty IDs other than `0` and `1`. If you set an
+ID in `object_attributes` or `user_object_attributes`, it must match the
+node ID so edges can reference the exported cell.
+
+The graph adds the objects to a new page, preserving their styles and positions.
 If you set positions yourself, skip `auto_layout()`. Calling it places the
 nodes and routes the edges again. Use the same key and target order for
 repeatable layouts.
